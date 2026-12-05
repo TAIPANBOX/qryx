@@ -61,18 +61,27 @@ func Endpoint(addr string, timeout time.Duration) ([]model.Finding, error) {
 // the toolchain: a hybrid this Go release cannot name would print as
 // "CurveID(4587)" and read as classical, which is the one wrong answer a
 // post-quantum inventory cannot give.
+//
+// Each post-quantum group is a different CNSA 2.0 answer, which is why they are
+// separate rows and not one "hybrid" flag: only SecP384r1MLKEM1024 (4589) and
+// the standalone MLKEM1024 (514) reach the CNSA level, and the report grades
+// them by the name written here.
 var kexGroups = map[tls.CurveID]struct {
 	name   string
-	hybrid bool
+	hybrid bool // post-quantum paired with a classical group
+	pure   bool // post-quantum on its own (the standalone ML-KEM groups)
 }{
-	0x11EC: {"X25519MLKEM768", true},
-	0x11EB: {"SecP256r1MLKEM768", true},
-	0x11ED: {"SecP384r1MLKEM1024", true},
-	0x001D: {"X25519", false},
-	0x001E: {"X448", false},
-	0x0017: {"P-256", false},
-	0x0018: {"P-384", false},
-	0x0019: {"P-521", false},
+	0x11EC: {"X25519MLKEM768", true, false},
+	0x11EB: {"SecP256r1MLKEM768", true, false},
+	0x11ED: {"SecP384r1MLKEM1024", true, false},
+	0x0200: {"MLKEM512", false, true},
+	0x0201: {"MLKEM768", false, true},
+	0x0202: {"MLKEM1024", false, true},
+	0x001D: {"X25519", false, false},
+	0x001E: {"X448", false, false},
+	0x0017: {"P-256", false, false},
+	0x0018: {"P-384", false, false},
+	0x0019: {"P-521", false, false},
 }
 
 // kexGroupFinding reports the group the session key was agreed with. It sets
@@ -95,6 +104,10 @@ func kexGroupFinding(addr string, id tls.CurveID) (model.Finding, bool) {
 	case g.hybrid:
 		f.Asset.Algorithm = g.name
 		f.Evidence = "session key agreed with the hybrid post-quantum group " + g.name
+		f.Risk = model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}
+	case g.pure:
+		f.Asset.Algorithm = g.name
+		f.Evidence = "session key agreed with the post-quantum group " + g.name + " alone"
 		f.Risk = model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}
 	default:
 		f.Asset.Algorithm = g.name

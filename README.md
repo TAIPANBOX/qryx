@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml/badge.svg)](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.27-00ADD8.svg)
-![tests](https://img.shields.io/badge/tests-401-brightgreen.svg)
+![tests](https://img.shields.io/badge/tests-412-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/phase-4%20(governance)-success.svg)
 
@@ -180,7 +180,7 @@ Every asset is scored against a post-quantum and hygiene model:
 |---|---|---|
 | `quantum-vulnerable` | RSA · ECC · DSA · DH | breakable by Shor's algorithm on a CRQC |
 | `weak` | MD5 · SHA-1 · DES · RC4 · RSA&lt;2048 | broken or deprecated primitives |
-| `misconfig` | TLS 1.0/1.1 · insecure cipher suites | unsafe protocol settings |
+| `misconfig` | TLS 1.0/1.1 · TLS 1.2 minimum (low) · insecure cipher suites | unsafe protocol settings |
 | `expired` | past-due certificates | validity window elapsed |
 | `hardcoded` | private keys in source/config | secrets embedded in the tree |
 | `safe` | ML-KEM · ML-DSA · SLH-DSA | post-quantum (FIPS 203/204/205) |
@@ -732,14 +732,34 @@ regulated orgs, all computed from the same asset graph and the same risk
 classification so they can never disagree with one another:
 
 **CNSA 2.0 audit** (`--format cnsa`/`cnsa-html`) - classifies every asset
-against the NSA's CNSA 2.0 suite: ML-KEM/ML-DSA/SLH-DSA and AES-256/SHA-384+
-are compliant; RSA/ECDSA/ECC/DSA/DH are non-compliant with a 2030 migration
+against the NSA's CNSA 2.0 suite: ML-KEM-1024, ML-DSA-87 and AES-256/SHA-384+
+are compliant (and LMS/XMSS, for software and firmware signing only); RSA/ECDSA/ECC/DSA/DH are non-compliant with a 2030 migration
 deadline; MD5/SHA-1/DES/3DES/RC4 and sub-floor keys are non-compliant
 immediately; expired certificates, hardcoded keys and TLS misconfig are
 flagged as issues. Everything else is **not assessed** (below). Reports all
 four counts, a percentage score, and a per-asset remediation action, sorted by
 deadline urgency. `--policy cnsa` enforces the same standard as a CI gate (see
 Policy enforcement below); this report is the audit view, in JSON or HTML.
+
+### Post-quantum is graded by parameter set
+
+CNSA 2.0 approves ML-KEM-1024 and ML-DSA-87, not the families. Until
+5 December 2026 qryx graded the family name, so ML-KEM-768 and ML-DSA-65
+passed. Now:
+
+| Asset | Grade | Says |
+|---|---|---|
+| ML-KEM-1024, ML-DSA-87 | compliant | on the CNSA 2.0 list |
+| ML-KEM-512/768, ML-DSA-44/65 | non-compliant | post-quantum, below the CNSA 2.0 level |
+| SLH-DSA (any set) | non-compliant | post-quantum, outside CNSA 2.0 |
+| LMS, HSS, XMSS | compliant | approved for software and firmware signing only |
+| ML-KEM or ML-DSA with no readable parameter set | not assessed | says which set the list needs |
+
+Key-exchange groups the probes read are graded one by one: of the TLS hybrids only
+`SecP384r1MLKEM1024` (and the standalone `MLKEM1024`) reaches the level;
+`X25519MLKEM768` and `SecP256r1MLKEM768` are hybrid post-quantum, below it. A
+parameter set is part of an asset's identity, so ML-KEM-768 and ML-KEM-1024 are two
+nodes. qryx grades against the list; it does not certify anything.
 
 ### Not assessed is not compliant
 

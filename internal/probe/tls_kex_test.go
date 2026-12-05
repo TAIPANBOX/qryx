@@ -110,6 +110,11 @@ func TestKexGroupFinding(t *testing.T) {
 		{0x11EC, true, "X25519MLKEM768", model.RiskNone, model.SeverityNone},
 		{0x11EB, true, "SecP256r1MLKEM768", model.RiskNone, model.SeverityNone},
 		{0x11ED, true, "SecP384r1MLKEM1024", model.RiskNone, model.SeverityNone},
+		// The three standalone ML-KEM groups. 514 is the one CNSA 2.0 approves;
+		// they are post-quantum on their own, so no risk, and named from the code point.
+		{0x0200, true, "MLKEM512", model.RiskNone, model.SeverityNone},
+		{0x0201, true, "MLKEM768", model.RiskNone, model.SeverityNone},
+		{0x0202, true, "MLKEM1024", model.RiskNone, model.SeverityNone},
 		{tls.X25519, true, "X25519", model.RiskQuantumVulnerable, model.SeverityHigh},
 		{tls.CurveP256, true, "P-256", model.RiskQuantumVulnerable, model.SeverityHigh},
 		{tls.CurveP384, true, "P-384", model.RiskQuantumVulnerable, model.SeverityHigh},

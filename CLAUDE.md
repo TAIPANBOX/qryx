@@ -489,6 +489,31 @@ an absent invariant.
     read as two targets and the count is not measured, which errs towards
     saying nothing.)*
 
+24. **A post-quantum asset is graded by its parameter set, never by its
+    family, and a size qryx could not read is not assessed, never compliant.**
+    `@decided 2026-12-05`. CNSA 2.0 approves ML-KEM-1024 and ML-DSA-87; the
+    family name answers nothing. `report.cnsaStatus` grades ML-KEM-1024 and
+    ML-DSA-87 compliant, ML-KEM-512/768 and ML-DSA-44/65 post-quantum below the
+    CNSA 2.0 level, SLH-DSA post-quantum outside it, LMS, HSS and XMSS compliant
+    for software and firmware signing only, and a family with no readable set
+    not-assessed. A key-exchange group is graded by its own name: of the three
+    RFC 10024 hybrids only SecP384r1MLKEM1024 reaches the level. The parameter set
+    is part of asset identity (`risk.IdentityAlgorithm`, used by `graph.AssetKey`),
+    so a code path that derives its own identity from `risk.NormalizeAlgorithm`
+    would merge ML-KEM-768 into ML-KEM-1024 again; and a detector or connector that
+    names only the family hides the answer from the grader, so each one that can
+    read the set (Rust identifiers, GCP KMS enums) does. qryx says "graded
+    against", never "certifies".
+    *(test: `TestCnsaGradesPostQuantumByParameterSet`,
+    `TestCnsaGradesKeyExchangeGroupsSeparately`,
+    `TestBuildKeepsPostQuantumParameterSetsApart`,
+    `TestPostQuantumIdentityKeepsTheParameterSet`,
+    `TestRustReadsThePostQuantumParameterSet`,
+    `TestAlgoToAssetKeepsThePostQuantumParameterSet`, all red first against the
+    family-name grade; bound in `features/cnsa-parameter-sets.feature`. Not held:
+    Azure Key Vault and AWS KMS name no post-quantum keys today, so no connector
+    for them reads a set; a new one has to.)*
+
 ## Decisions that have no gate yet
 
 This list is debt, and it is here to stay visible rather than to be tidy.

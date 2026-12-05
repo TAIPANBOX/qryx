@@ -381,8 +381,63 @@ func TestTLSConfigNginxLegacyProtocols(t *testing.T) {
 	if !protos["SSL 3.0"] || !protos["TLS 1.0"] {
 		t.Fatalf("expected SSL 3.0 and TLS 1.0 findings, got %+v", got)
 	}
-	if protos["TLS 1.2"] {
-		t.Errorf("TLS 1.2 must not be flagged")
+	// TLS 1.2 is flagged since 2026-12-05, at a lower severity than 1.0 and 1.1;
+	// see TestTLSConfigFlagsATLS12MinimumAtLowerSeverity.
+	if !protos["TLS 1.2"] {
+		t.Errorf("a TLS 1.2 minimum must be flagged")
+	}
+}
+
+// A TLS 1.2 minimum is not broken, but it is the one setting that lets a peer
+// that supports the hybrid post-quantum groups fall back to a classical key
+// exchange: the ML-KEM groups exist only in TLS 1.3. So it is reported, at a
+// severity below TLS 1.0 and 1.1, and the reason says what it allows.
+func TestTLSConfigFlagsATLS12MinimumAtLowerSeverity(t *testing.T) {
+	cases := []struct {
+		name, path, src string
+	}{
+		{"go", "srv.go", "cfg := &tls.Config{MinVersion: tls.VersionTLS12}\n"},
+		{"nginx", "nginx.conf", "ssl_protocols TLSv1.2 TLSv1.3;\n"},
+		{"apache", "ssl.conf", "SSLProtocol +TLSv1.2 +TLSv1.3\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := NewTLSConfig().Detect(scan.File{Path: c.path, Content: []byte(c.src)})
+			if len(got) != 1 {
+				t.Fatalf("got %d findings, want exactly 1 (TLS 1.2): %+v", len(got), got)
+			}
+			f := got[0]
+			if f.Asset.Algorithm != "TLS 1.2" || f.Risk.Class != model.RiskMisconfig {
+				t.Fatalf("unexpected finding: %+v", f)
+			}
+			if f.Risk.Severity != model.SeverityLow {
+				t.Errorf("severity %v, want low", f.Risk.Severity)
+			}
+			if !strings.Contains(f.Risk.Reason, "allows a classical key exchange downgrade") {
+				t.Errorf("reason %q does not say what a TLS 1.2 minimum allows", f.Risk.Reason)
+			}
+		})
+	}
+	// Lower than the protocols that are actually deprecated.
+	old := NewTLSConfig().Detect(scan.File{Path: "srv.go", Content: []byte("tls.Config{MinVersion: tls.VersionTLS11}")})
+	cur := NewTLSConfig().Detect(scan.File{Path: "srv.go", Content: []byte("tls.Config{MinVersion: tls.VersionTLS12}")})
+	if len(old) != 1 || len(cur) != 1 || cur[0].Risk.Severity >= old[0].Risk.Severity {
+		t.Errorf("TLS 1.2 (%+v) must rank below TLS 1.1 (%+v)", cur, old)
+	}
+}
+
+// What must stay quiet: TLS 1.3 only, and a TLS 1.2 that a config turns OFF.
+func TestTLSConfigTLS12QuietCases(t *testing.T) {
+	for _, src := range []string{
+		"ssl_protocols TLSv1.3;\n",
+		"SSLProtocol -all +TLSv1.3\n",
+		"SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1 -TLSv1.2\n",
+	} {
+		for _, f := range NewTLSConfig().Detect(scan.File{Path: "x.conf", Content: []byte(src)}) {
+			if f.Asset.Algorithm == "TLS 1.2" {
+				t.Errorf("%q: TLS 1.2 flagged although it is off or absent: %+v", src, f)
+			}
+		}
 	}
 }
 
@@ -406,5 +461,25 @@ func TestCertFileCountsAPEMBlockItCouldNotParse(t *testing.T) {
 	}
 	if c.Unparsed() != 1 {
 		t.Errorf("Unparsed() = %d, want 1: the rejected certificate was swallowed", c.Unparsed())
+	}
+}
+
+// A protocol a directive turns OFF is not a protocol it enables. Apache's
+// `SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1` is the standard hardening line and
+// read as three findings, and `ssl_protocols TLSv1.2 TLSv1.3;` read as TLS 1.0
+// because "TLSv1" is the start of both version names.
+func TestTLSConfigDisabledProtocolIsNotAFinding(t *testing.T) {
+	for _, src := range []string{
+		"SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1\n",
+		"ssl_protocols TLSv1.3;\n",
+	} {
+		if got := NewTLSConfig().Detect(scan.File{Path: "x.conf", Content: []byte(src)}); len(got) != 0 {
+			t.Errorf("%q: got %d findings, want 0: %+v", src, len(got), got)
+		}
+	}
+	// Control: the same directive with the protocols ON is still caught.
+	got := NewTLSConfig().Detect(scan.File{Path: "x.conf", Content: []byte("SSLProtocol all +SSLv3 +TLSv1 +TLSv1.1\n")})
+	if len(got) != 3 {
+		t.Errorf("enabled legacy protocols: got %d findings, want 3: %+v", len(got), got)
 	}
 }

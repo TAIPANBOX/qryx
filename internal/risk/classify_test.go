@@ -51,3 +51,32 @@ func TestNormalizeAlgorithm(t *testing.T) {
 		}
 	}
 }
+
+// A post-quantum asset keeps its parameter set in its identity. NormalizeAlgorithm
+// folds ML-KEM-768 into "ML-KEM" on purpose, because the baseline table is keyed
+// by family; the graph's identity may not, or an ML-KEM-768 and an ML-KEM-1024
+// asset become one node and CNSA 2.0 grades whichever came first for both.
+func TestPostQuantumIdentityKeepsTheParameterSet(t *testing.T) {
+	cases := map[string]string{
+		"ML-KEM-768":         "ML-KEM-768",
+		"ml_kem_1024":        "ML-KEM-1024",
+		"MLKEM512":           "ML-KEM-512",
+		"ML-DSA-87":          "ML-DSA-87",
+		"mldsa65":            "ML-DSA-65",
+		"SLH-DSA-SHA2-128s":  "SLH-DSA-SHA2-128s",
+		"SLH_DSA_SHAKE_256F": "SLH-DSA-SHAKE-256f",
+		"ML-KEM":             "ML-KEM",
+		"ML-KEM-2048":        "ML-KEM",
+		"RSA":                "RSA",
+		"sha256":             "SHA-256",
+	}
+	for in, want := range cases {
+		if got := IdentityAlgorithm(in); got != want {
+			t.Errorf("IdentityAlgorithm(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// The baseline lookup is untouched: every parameter set is still a post-quantum row.
+	if got := NormalizeAlgorithm("ml-kem-768"); got != "ML-KEM" {
+		t.Errorf("NormalizeAlgorithm folded to %q, want ML-KEM", got)
+	}
+}
