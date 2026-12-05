@@ -407,6 +407,21 @@ CBOM/CNSA -> policy gate (+drift) -> remediation (fix/PR) -> evidence
   against planted faults in the new code; `go test -race ./...` 332 test
   functions, `internal/report` coverage 89.9% -> 90.2%, forge, 2026-11-23)*
 
+- **CNSA 2.0 graded by parameter set (2026-12-05).** `cnsaStatus` returned
+  "compliant" for any ML-KEM, ML-DSA or SLH-DSA name, so ML-KEM-768 and ML-DSA-65
+  passed. It now grades ML-KEM-1024 and ML-DSA-87 as approved, 512/768 and 44/65 as
+  post-quantum below the level, SLH-DSA as post-quantum outside the list, LMS/HSS/XMSS
+  as approved for software and firmware signing only, and a name with no readable
+  parameter set as not-assessed. The parameter set is now read where it is named (Rust
+  identifiers, GCP KMS enums) and is part of graph identity (`risk.IdentityAlgorithm`),
+  so two sets of one family are two nodes. The three TLS hybrid groups are graded
+  separately (only SecP384r1MLKEM1024 reaches the level) and the standalone ML-KEM groups
+  0x0200-0x0202 are named. The tlsconfig detector reports a TLS 1.2 minimum at low
+  severity ("allows a classical key exchange downgrade") and no longer reads
+  `ssl_protocols TLSv1.3;` as TLS 1.0 or a `-TLSv1` negation as a finding.
+  Invariant 24, `features/cnsa-parameter-sets.feature`. Not done: `--policy cnsa`
+  and the `--profile cnsa2` check from the estate PQC plan are separate work.
+
 **No remaining deliberate deferrals** -- both items tracked here (ML-DSA
 signing, agent-event export) are done. The `toolchain` pin was moved from
 `go1.27rc2` to `go1.27.0` on 2026-08-20, when Go 1.27 GA shipped; nothing in

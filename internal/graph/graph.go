@@ -52,7 +52,7 @@ type key struct {
 func keyOf(f model.Finding) key {
 	return key{
 		typ:     f.Asset.Type,
-		algo:    risk.NormalizeAlgorithm(f.Asset.Algorithm),
+		algo:    risk.IdentityAlgorithm(f.Asset.Algorithm),
 		keySize: f.Asset.KeySize,
 		risk:    f.Risk.Class,
 	}
@@ -66,7 +66,7 @@ func keyOf(f model.Finding) key {
 // different keys by design: each is its own trackable finding, so a newly
 // discovered risk on an already-known asset still shows up as drift.
 func AssetKey(a model.Asset, class model.RiskClass) string {
-	return fmt.Sprintf("%s|%s|%d|%s", a.Type, risk.NormalizeAlgorithm(a.Algorithm), a.KeySize, class)
+	return fmt.Sprintf("%s|%s|%d|%s", a.Type, risk.IdentityAlgorithm(a.Algorithm), a.KeySize, class)
 }
 
 // occKey is the comparable identity of an occurrence used for deduplication.

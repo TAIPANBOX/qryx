@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/TAIPANBOX/qryx/internal/model"
+	"github.com/TAIPANBOX/qryx/internal/risk"
 	"github.com/TAIPANBOX/qryx/internal/scan"
 )
 
@@ -48,7 +49,7 @@ func NewRust() *Rust {
 		// than merely not flagged.
 		{mk(`\bMlKem[A-Za-z0-9]*|\bML_KEM[A-Z0-9_]*|\bml_kem::`), "ML-KEM", model.PrimitiveKeyExch},
 		{mk(`\bMlDsa[A-Za-z0-9]*|\bML_DSA[A-Z0-9_]*|\bml_dsa::`), "ML-DSA", model.PrimitiveSignature},
-		{mk(`\bSlhDsa[A-Za-z0-9]*|\bSLH_DSA[A-Z0-9_]*`), "SLH-DSA", model.PrimitiveSignature},
+		{mk(`\bSlhDsa[A-Za-z0-9_]*|\bSLH_DSA[A-Z0-9_]*`), "SLH-DSA", model.PrimitiveSignature},
 
 		// Hashes.
 		{mk(`\bSha3_[0-9]+|\bsha3::`), "SHA3", model.PrimitiveHash},
@@ -78,22 +79,66 @@ func (r *Rust) Detect(f scan.File) []model.Finding {
 	code := stripRustNonCode(f.Content)
 	var out []model.Finding
 	for _, p := range r.patterns {
-		loc := p.re.FindIndex(code)
-		if loc == nil {
+		// A post-quantum family is reported once per parameter set it appears
+		// with, because ML-KEM-768 and ML-KEM-1024 are different CNSA 2.0 answers.
+		// Every other pattern keeps its one finding per file.
+		all := p.re.FindAllIndex(code, -1)
+		if len(all) == 0 {
 			continue
 		}
-		out = append(out, model.Finding{
-			Asset: model.Asset{
-				Type:      model.TypeAlgorithm,
-				Algorithm: p.algorithm,
-				Primitive: p.primitive,
-			},
-			Location: model.Location{File: f.Path, Line: lineNumber(code, loc[0])},
-			Evidence: string(code[loc[0]:loc[1]]),
-			Source:   r.Name(),
-		})
+		if !isPostQuantumFamily(p.algorithm) {
+			all = all[:1]
+		}
+		seen := map[string]bool{}
+		// A file that names a size somewhere (MlKem1024) and also imports the
+		// crate (ml_kem::) is one finding about the size, not that plus a
+		// sizeless one the report could only call unreadable.
+		sized := false
+		if isPostQuantumFamily(p.algorithm) {
+			for _, loc := range all {
+				if withParameterSet(p.algorithm, string(code[loc[0]:loc[1]])) != p.algorithm {
+					sized = true
+					break
+				}
+			}
+		}
+		for _, loc := range all {
+			evidence := string(code[loc[0]:loc[1]])
+			name := withParameterSet(p.algorithm, evidence)
+			if seen[name] || (sized && name == p.algorithm) {
+				continue
+			}
+			seen[name] = true
+			out = append(out, model.Finding{
+				Asset: model.Asset{
+					Type:      model.TypeAlgorithm,
+					Algorithm: name,
+					Primitive: p.primitive,
+				},
+				Location: model.Location{File: f.Path, Line: lineNumber(code, loc[0])},
+				Evidence: evidence,
+				Source:   r.Name(),
+			})
+		}
 	}
 	return out
+}
+
+// withParameterSet names a post-quantum asset by the parameter set its own
+// identifier states, so MlKem768 is ML-KEM-768 and not "ML-KEM". CNSA 2.0
+// approves ML-KEM-1024 and not the 768 most code uses, and an asset that has
+// lost its size can only be graded by guessing. A crate path (ml_kem::) names
+// no size and keeps the family name, which the report grades as unreadable
+// rather than as passing.
+func isPostQuantumFamily(a string) bool {
+	return a == "ML-KEM" || a == "ML-DSA" || a == "SLH-DSA"
+}
+
+func withParameterSet(family, evidence string) string {
+	if pq, ok := risk.ParsePQIdentifier(evidence); ok && pq.Family == family && pq.Set != "" {
+		return pq.Name()
+	}
+	return family
 }
 
 // stripRustNonCode blanks comments and string literals, keeping every byte's

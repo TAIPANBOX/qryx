@@ -163,3 +163,21 @@ func TestBuildMergesTagsAcrossOccurrences(t *testing.T) {
 		t.Errorf("aws-kms occurrence Owner tag wrong: %v", kmsOcc)
 	}
 }
+
+// Two parameter sets of one post-quantum family are two assets. They used to
+// collapse into one node, so the CNSA 2.0 report graded ML-KEM-768 and
+// ML-KEM-1024 as the same thing and showed one of them.
+func TestBuildKeepsPostQuantumParameterSetsApart(t *testing.T) {
+	mk := func(algo string, line int) model.Finding {
+		return model.Finding{
+			Asset:    model.Asset{Type: model.TypeAlgorithm, Algorithm: algo, Primitive: model.PrimitiveKeyExch},
+			Location: model.Location{File: "a.rs", Line: line},
+			Source:   "rust",
+			Risk:     model.Risk{Class: model.RiskNone, Severity: model.SeverityNone},
+		}
+	}
+	nodes := Build([]model.Finding{mk("ML-KEM-768", 1), mk("ML-KEM-1024", 2), mk("ML-KEM-768", 3)})
+	if len(nodes) != 2 {
+		t.Fatalf("got %d nodes, want 2 (768 and 1024): %+v", len(nodes), nodes)
+	}
+}

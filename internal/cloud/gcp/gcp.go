@@ -17,6 +17,7 @@ import (
 	"google.golang.org/api/iterator"
 
 	"github.com/TAIPANBOX/qryx/internal/model"
+	"github.com/TAIPANBOX/qryx/internal/risk"
 )
 
 // keyVersion is a single enabled crypto-key version: its resource name, the
@@ -143,6 +144,19 @@ func (g gcpLister) list(ctx context.Context, project, location string) ([]keyVer
 
 var rsaSizeRE = regexp.MustCompile(`_(\d{3,4})_`)
 
+// pqName names a post-quantum key by the parameter set its enum states
+// (PQ_SIGN_ML_DSA_65 is ML-DSA-65), not by its family alone. CNSA 2.0 approves
+// one parameter set per family, so a key reported as plain "ML-DSA" can only be
+// graded by guessing; an enum that names no size keeps the family name.
+func pqName(enum, marker, family string) string {
+	if i := strings.Index(enum, marker); i >= 0 {
+		if pq, ok := risk.ParsePQIdentifier(enum[i:]); ok && pq.Family == family && pq.Set != "" {
+			return pq.Name()
+		}
+	}
+	return family
+}
+
 // algoToAsset maps a GCP CryptoKeyVersionAlgorithm enum name to an asset. ok is
 // false for algorithms qryx does not track (e.g. UNSPECIFIED, external).
 func algoToAsset(algo string) (model.Asset, bool) {
@@ -160,11 +174,11 @@ func algoToAsset(algo string) (model.Asset, bool) {
 	case strings.HasPrefix(algo, "HMAC_"):
 		return model.Asset{Type: model.TypeKey, Algorithm: "HMAC", Primitive: model.PrimitiveHash}, true
 	case strings.Contains(algo, "ML_DSA"):
-		return model.Asset{Type: model.TypeKey, Algorithm: "ML-DSA", Primitive: model.PrimitiveSignature}, true
+		return model.Asset{Type: model.TypeKey, Algorithm: pqName(algo, "ML_DSA", "ML-DSA"), Primitive: model.PrimitiveSignature}, true
 	case strings.Contains(algo, "ML_KEM"):
-		return model.Asset{Type: model.TypeKey, Algorithm: "ML-KEM", Primitive: model.PrimitiveKeyExch}, true
+		return model.Asset{Type: model.TypeKey, Algorithm: pqName(algo, "ML_KEM", "ML-KEM"), Primitive: model.PrimitiveKeyExch}, true
 	case strings.Contains(algo, "SLH_DSA"):
-		return model.Asset{Type: model.TypeKey, Algorithm: "SLH-DSA", Primitive: model.PrimitiveSignature}, true
+		return model.Asset{Type: model.TypeKey, Algorithm: pqName(algo, "SLH_DSA", "SLH-DSA"), Primitive: model.PrimitiveSignature}, true
 	default:
 		return model.Asset{}, false
 	}

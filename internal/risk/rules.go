@@ -84,6 +84,8 @@ func NormalizeAlgorithm(raw string) string {
 		return "ML-KEM"
 	case strings.HasPrefix(s, "ML-DSA"):
 		return "ML-DSA"
+	case strings.HasPrefix(s, "SLH-DSA"):
+		return "SLH-DSA"
 	}
 
 	if _, ok := baseline[s]; ok {

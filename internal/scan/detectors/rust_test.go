@@ -26,7 +26,7 @@ fn sign(d: &[u8]) -> Vec<u8> {
 }
 `
 	found := rustScan(t, src)
-	for _, want := range []string{"ECDSA", "SHA-384", "ML-KEM", "AES", "HMAC"} {
+	for _, want := range []string{"ECDSA", "SHA-384", "ML-KEM-768", "AES", "HMAC"} {
 		if _, ok := found[want]; !ok {
 			t.Errorf("missed %s in ordinary Rust: %v", want, found)
 		}
@@ -100,7 +100,7 @@ fn g() { let _ = Sha256::digest(b""); }
 // codebase that has migrated shows the migration instead of an empty graph.
 func TestRustCreditsPostQuantum(t *testing.T) {
 	found := rustScan(t, "fn f() { let _ = MlDsa87::new(); let _ = ML_KEM_768; }\n")
-	for _, want := range []string{"ML-DSA", "ML-KEM"} {
+	for _, want := range []string{"ML-DSA-87", "ML-KEM-768"} {
 		if _, ok := found[want]; !ok {
 			t.Errorf("missed %s: %v", want, found)
 		}
@@ -114,5 +114,31 @@ func TestRustWantsOnlyRustFiles(t *testing.T) {
 	}
 	if r.Wants("main.go") || r.Wants("setup.py") {
 		t.Error("should not want other languages, which have their own detectors")
+	}
+}
+
+// The parameter set is the whole CNSA 2.0 question for a post-quantum asset, and
+// the detector sees it in the identifier it matched, so it must say it.
+func TestRustReadsThePostQuantumParameterSet(t *testing.T) {
+	found := rustScan(t, "fn f() { let _ = MlDsa87::new(); let _ = ML_KEM_768; let _ = MlKem1024::new(); let _ = SlhDsaSha2_128s::new(); }\n")
+	for _, want := range []string{"ML-DSA-87", "ML-KEM-768", "ML-KEM-1024", "SLH-DSA-SHA2-128s"} {
+		if _, ok := found[want]; !ok {
+			t.Errorf("missed %s: %v", want, found)
+		}
+	}
+	// A crate path names no size, and must not be given one.
+	bare := rustScan(t, "use ml_kem::KemCore;\n")
+	if _, ok := bare["ML-KEM"]; !ok {
+		t.Errorf("a bare ml_kem:: path must stay the family name: %v", bare)
+	}
+}
+
+func TestRustCratePathAddsNoSizelessRowBesideASizedOne(t *testing.T) {
+	found := rustScan(t, "use ml_kem::{KemCore, MlKem1024};\n")
+	if _, ok := found["ML-KEM-1024"]; !ok {
+		t.Fatalf("missed ML-KEM-1024: %v", found)
+	}
+	if _, ok := found["ML-KEM"]; ok {
+		t.Errorf("a sizeless ML-KEM row beside a sized one: %v", found)
 	}
 }

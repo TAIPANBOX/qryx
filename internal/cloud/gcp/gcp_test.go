@@ -49,8 +49,8 @@ func TestScanWithMapsAlgorithms(t *testing.T) {
 	if a, ok := byAlgo["AES"]; !ok || a.KeySize != 256 {
 		t.Errorf("symmetric not mapped to AES-256: %+v", a)
 	}
-	if _, ok := byAlgo["ML-DSA"]; !ok {
-		t.Error("ML_DSA not mapped to ML-DSA")
+	if _, ok := byAlgo["ML-DSA-65"]; !ok {
+		t.Error("PQ_SIGN_ML_DSA_65 not mapped to ML-DSA-65")
 	}
 }
 
@@ -118,7 +118,7 @@ func TestAlgoToAsset(t *testing.T) {
 		{"EC_SIGN_SECP256K1_SHA256", "ECDSA", true, 0},
 		{"HMAC_SHA256", "HMAC", true, 0},
 		{"GOOGLE_SYMMETRIC_ENCRYPTION", "AES", true, 256},
-		{"PQ_SIGN_SLH_DSA_SHA2_128S", "SLH-DSA", true, 0},
+		{"PQ_SIGN_SLH_DSA_SHA2_128S", "SLH-DSA-SHA2-128s", true, 0},
 		{"EXTERNAL_SYMMETRIC_ENCRYPTION", "AES", true, 256},
 		{"CRYPTO_KEY_VERSION_ALGORITHM_UNSPECIFIED", "", false, 0},
 	}
@@ -132,5 +132,25 @@ func TestAlgoToAsset(t *testing.T) {
 				t.Errorf("got %s-%d, want %s-%d", a.Algorithm, a.KeySize, tc.want, tc.size)
 			}
 		})
+	}
+}
+
+func TestAlgoToAssetKeepsThePostQuantumParameterSet(t *testing.T) {
+	cases := map[string]string{
+		"PQ_SIGN_ML_DSA_65":              "ML-DSA-65",
+		"PQ_SIGN_ML_DSA_87":              "ML-DSA-87",
+		"ML_KEM_768":                     "ML-KEM-768",
+		"PQ_SIGN_SLH_DSA_SHA2_128S":      "SLH-DSA-SHA2-128s",
+		"PQ_SIGN_HASH_SLH_DSA_SHA2_128S": "SLH-DSA-SHA2-128s",
+	}
+	for in, want := range cases {
+		a, ok := algoToAsset(in)
+		if !ok || a.Algorithm != want {
+			t.Errorf("algoToAsset(%q) = %q ok=%v, want %q", in, a.Algorithm, ok, want)
+		}
+	}
+	// An enum with no recognisable size stays the family name.
+	if a, ok := algoToAsset("PQ_SIGN_ML_DSA"); !ok || a.Algorithm != "ML-DSA" {
+		t.Errorf("sizeless enum: %q ok=%v, want ML-DSA", a.Algorithm, ok)
 	}
 }

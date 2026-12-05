@@ -36,8 +36,8 @@ func TestCnsaStatusClassification(t *testing.T) {
 		{makeNode("ECDSA", 0, model.RiskQuantumVulnerable, model.SeverityHigh), "non-compliant", "2030"},
 		{makeNode("MD5", 0, model.RiskWeak, model.SeverityHigh), "non-compliant", "immediate"},
 		{makeNode("SHA-1", 0, model.RiskWeak, model.SeverityHigh), "non-compliant", "immediate"},
-		{makeNode("ML-KEM", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
-		{makeNode("ML-DSA", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
+		{makeNode("ML-KEM-1024", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
+		{makeNode("ML-DSA-87", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
 		{makeNode("AES", 256, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
 		{makeNode("SHA-512", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
 	}
@@ -82,7 +82,7 @@ func TestCnsaStatusContextRiskWinsOverAlgorithmCompliance(t *testing.T) {
 		// through to algorithm+size grading, unaffected by the reorder.
 		{"compliant AES-256, no context risk", makeNode("AES", 256, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
 		{"non-compliant AES-128 on size, no context risk", makeNode("AES", 128, model.RiskNone, model.SeverityNone), "non-compliant", "immediate"},
-		{"compliant ML-KEM, no context risk", makeNode("ML-KEM", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
+		{"compliant ML-KEM, no context risk", makeNode("ML-KEM-1024", 0, model.RiskNone, model.SeverityNone), "compliant", "n/a"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -249,7 +249,7 @@ func TestCNSAJSONOutput(t *testing.T) {
 	res := &scan.Result{Root: "test", Findings: []model.Finding{
 		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "RSA", KeySize: 2048}, Location: model.Location{File: "a.go", Line: 5}, Risk: model.Risk{Class: model.RiskQuantumVulnerable, Severity: model.SeverityHigh}},
 		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "MD5"}, Location: model.Location{File: "b.go", Line: 9}, Risk: model.Risk{Class: model.RiskWeak, Severity: model.SeverityHigh}},
-		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM"}, Location: model.Location{File: "c.go", Line: 3}, Risk: model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}},
+		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM-1024"}, Location: model.Location{File: "c.go", Line: 3}, Risk: model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}},
 	}}
 
 	var buf bytes.Buffer
@@ -394,9 +394,15 @@ func TestCnsaStatusUnrecognisedAlgorithmIsNotAssessed(t *testing.T) {
 		// TestCnsaStatusUnknownSizeAESIsNotAssessed for the whole argument.
 		{"AES", 0, "not-assessed"},
 		// Positive controls: the CNSA 2.0 suite itself still passes.
-		{"ML-KEM", 0, "compliant"},
-		{"ML-DSA", 0, "compliant"},
-		{"SLH-DSA", 0, "compliant"},
+		{"ML-KEM-1024", 0, "compliant"},
+		{"ML-DSA-87", 0, "compliant"},
+		// The family name alone is not on the list: which parameter set is it?
+		// These three read as compliant until 2026-12-05, which is how the
+		// estate's own ML-KEM-768 and ML-DSA-65 passed the estate's own scanner.
+		// See cnsa_paramset_test.go.
+		{"ML-KEM", 0, "not-assessed"},
+		{"ML-DSA", 0, "not-assessed"},
+		{"SLH-DSA", 0, "non-compliant"},
 		{"AES", 256, "compliant"},
 		{"SHA-384", 0, "compliant"},
 		{"SHA-512", 0, "compliant"},
@@ -550,7 +556,7 @@ func TestCNSAScoreDoesNotFlatterUnrecognisedCrypto(t *testing.T) {
 	}
 
 	compliant := &scan.Result{Root: "test", Findings: []model.Finding{
-		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM", Primitive: model.PrimitiveKeyExch},
+		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM-1024", Primitive: model.PrimitiveKeyExch},
 			Location: model.Location{File: "a.rs", Line: 1}, Source: "rust",
 			Risk: model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}},
 		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "AES", KeySize: 256, Primitive: model.PrimitiveEncryption},
@@ -577,7 +583,7 @@ func TestCNSAScoreDoesNotFlatterUnrecognisedCrypto(t *testing.T) {
 // is pinned, not a Go field name.
 func TestCNSAReportsAllFourCounts(t *testing.T) {
 	res := &scan.Result{Root: "test", Findings: []model.Finding{
-		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM"}, Location: model.Location{File: "a.go", Line: 1},
+		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "ML-KEM-1024"}, Location: model.Location{File: "a.go", Line: 1},
 			Risk: model.Risk{Class: model.RiskNone, Severity: model.SeverityNone}},
 		{Asset: model.Asset{Type: model.TypeAlgorithm, Algorithm: "RSA", KeySize: 2048}, Location: model.Location{File: "b.go", Line: 2},
 			Risk: model.Risk{Class: model.RiskQuantumVulnerable, Severity: model.SeverityHigh}},

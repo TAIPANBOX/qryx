@@ -12,6 +12,7 @@ import (
 
 	"github.com/TAIPANBOX/qryx/internal/graph"
 	"github.com/TAIPANBOX/qryx/internal/model"
+	"github.com/TAIPANBOX/qryx/internal/risk"
 	"github.com/TAIPANBOX/qryx/internal/scan"
 )
 
@@ -106,11 +107,17 @@ func cnsaStatus(n graph.AssetNode) cnsaEntry {
 	// No context risk (Risk.Class == RiskNone): grade on algorithm+size alone.
 	algo := strings.ToUpper(strings.ReplaceAll(n.Asset.Algorithm, "-", ""))
 
-	// Post-quantum safe (FIPS 203/204/205) and approved symmetric/hash.
+	// Post-quantum names are graded by parameter set and by the classical half
+	// of a hybrid, never by family: CNSA 2.0 approves ML-KEM-1024 and
+	// ML-DSA-87 and nothing smaller, so "ML-KEM" alone is a question, not an
+	// answer. This used to return "compliant" for the family name, which is how
+	// the estate's own ML-KEM-768 and ML-DSA-65 passed the estate's own scanner.
+	if e, ok := postQuantumStatus(n); ok {
+		return e
+	}
+
+	// Approved symmetric and hash.
 	switch algo {
-	case "MLKEM", "MLDSA", "SLHDSA":
-		return cnsaEntry{Node: n, Status: "compliant", Deadline: "n/a",
-			Action: "Approved CNSA 2.0 post-quantum algorithm."}
 	case "AES":
 		// A missing size is not a passing size. CNSA 2.0 approves AES at 256
 		// bits and nothing below it, so grading a sizeless AES asset compliant
@@ -166,6 +173,117 @@ func cnsaStatus(n graph.AssetNode) cnsaEntry {
 	// unrecognized cryptography scored 100%.
 	return cnsaEntry{Node: n, Status: "not-assessed", Deadline: "n/a",
 		Action: fmt.Sprintf("Not assessed: qryx has no CNSA 2.0 rule for %s. It is neither approved nor rejected here; grade it by hand before relying on the score.", n.Asset.Algorithm)}
+}
+
+// postQuantumStatus grades the post-quantum names: a pure FIPS 203/204/205
+// parameter set, a hybrid key-exchange group (TLS or SSH), and the stateful
+// hash-based signatures. ok is false for a name that is none of those, which
+// the rest of cnsaStatus then treats as it always did.
+//
+// "compliant" here means on the CNSA 2.0 list at the approved parameter set.
+// "non-compliant" means post-quantum but not on it, and says which of below
+// the level or outside the list; those are not quantum-vulnerable, so the
+// action never tells the reader to leave post-quantum cryptography. A name
+// whose size cannot be read is "not-assessed", the same verdict an AES asset
+// with no key size gets, because not knowing must not look like passing.
+func postQuantumStatus(n graph.AssetNode) (cnsaEntry, bool) {
+	c := risk.Compact(n.Asset.Algorithm)
+
+	// A stateful hash-based signature: approved, for one use only.
+	switch c {
+	case "LMS", "HSS", "LMSHSS", "XMSS", "XMSSMT":
+		return cnsaEntry{Node: n, Status: "compliant", Deadline: "n/a",
+			Action: fmt.Sprintf("%s is approved by CNSA 2.0 for software and firmware signing only; it is stateful, so the signing key must never be reused or cloned, and it is not approved for general signatures.", n.Asset.Algorithm)}, true
+	}
+
+	// A hybrid or a Streamlined NTRU Prime group: named for its classical half.
+	if strings.Contains(c, "SNTRUP") {
+		return cnsaEntry{Node: n, Status: "non-compliant", Deadline: "2030",
+			Action: fmt.Sprintf("%s is hybrid post-quantum, outside CNSA 2.0: Streamlined NTRU Prime is not on the list. Move to ML-KEM-1024 with P-384 (SecP384r1MLKEM1024).", n.Asset.Algorithm)}, true
+	}
+	if isHybridKEM(c) {
+		return hybridKEMStatus(n, c), true
+	}
+
+	pq, ok := risk.ParsePQ(n.Asset.Algorithm)
+	if !ok {
+		return cnsaEntry{}, false
+	}
+	switch pq.Family {
+	case "ML-KEM":
+		switch pq.Set {
+		case "1024":
+			return cnsaEntry{Node: n, Status: "compliant", Deadline: "n/a",
+				Action: "ML-KEM-1024 (FIPS 203) is the CNSA 2.0 approved key establishment algorithm."}, true
+		case "512", "768":
+			return cnsaEntry{Node: n, Status: "non-compliant", Deadline: "2030",
+				Action: fmt.Sprintf("ML-KEM-%s is post-quantum, below the CNSA 2.0 level: CNSA 2.0 approves ML-KEM-1024 only. Move to ML-KEM-1024 where CNSA 2.0 is required.", pq.Set)}, true
+		}
+	case "ML-DSA":
+		switch pq.Set {
+		case "87":
+			return cnsaEntry{Node: n, Status: "compliant", Deadline: "n/a",
+				Action: "ML-DSA-87 (FIPS 204) is the CNSA 2.0 approved signature algorithm."}, true
+		case "44", "65":
+			return cnsaEntry{Node: n, Status: "non-compliant", Deadline: "2030",
+				Action: fmt.Sprintf("ML-DSA-%s is post-quantum, below the CNSA 2.0 level: CNSA 2.0 approves ML-DSA-87 only. Move to ML-DSA-87 where CNSA 2.0 is required.", pq.Set)}, true
+		}
+	case "SLH-DSA":
+		// Outside the list whatever its parameter set, so the set is not needed.
+		return cnsaEntry{Node: n, Status: "non-compliant", Deadline: "n/a",
+			Action: fmt.Sprintf("%s (FIPS 205) is post-quantum, outside CNSA 2.0: the suite does not list SLH-DSA. It is a sound stateless hash-based hedge and not quantum-vulnerable, but it is not graded compliant; use ML-DSA-87 where CNSA 2.0 is required.", n.Asset.Algorithm)}, true
+	}
+	return cnsaEntry{Node: n, Status: "not-assessed", Deadline: "n/a",
+		Action: fmt.Sprintf("Not assessed: qryx could not read a %s parameter set from %q, and CNSA 2.0 approves one parameter set only (%s). Check the configured parameter set where the key is created, at the location listed; any other is below the CNSA 2.0 level.", pq.Family, n.Asset.Algorithm, approvedSet(pq.Family))}, true
+}
+
+func approvedSet(family string) string {
+	if family == "ML-KEM" {
+		return "ML-KEM-1024"
+	}
+	if family == "ML-DSA" {
+		return "ML-DSA-87"
+	}
+	return "none"
+}
+
+// isHybridKEM reports whether a compacted name pairs ML-KEM with something
+// else: a classical group in front (X25519MLKEM768) or a classical exchange
+// and a hash behind it (MLKEM768X25519SHA256). A name that is ML-KEM and then
+// only a size, or no size at all, is a pure ML-KEM name.
+func isHybridKEM(c string) bool {
+	if !strings.Contains(c, "MLKEM") {
+		return false
+	}
+	rest := strings.TrimPrefix(c, "MLKEM")
+	if rest == c {
+		return true // MLKEM appears behind a classical group
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// hybridKEMStatus grades a group that pairs ML-KEM with a classical exchange
+// (X25519MLKEM768, SecP384r1MLKEM1024, mlkem768x25519-sha256). Only ML-KEM-1024
+// with P-384 reaches the CNSA 2.0 level: X25519 is not an approved curve, and
+// ML-KEM-512 and -768 are below the approved size. The three RFC 10024 groups
+// land on three different answers because they are three different groups.
+func hybridKEMStatus(n graph.AssetNode, c string) cnsaEntry {
+	p384 := strings.Contains(c, "SECP384R1") || strings.Contains(c, "NISTP384")
+	if strings.Contains(c, "MLKEM1024") && p384 {
+		return cnsaEntry{Node: n, Status: "compliant", Deadline: "n/a",
+			Action: fmt.Sprintf("%s is ML-KEM-1024 with P-384, which reaches the CNSA 2.0 level (graded against, not certified).", n.Asset.Algorithm)}
+	}
+	why := "its ML-KEM parameter set is below ML-KEM-1024"
+	if strings.Contains(c, "MLKEM1024") {
+		why = "its classical half is not P-384"
+	}
+	return cnsaEntry{Node: n, Status: "non-compliant", Deadline: "2030",
+		Action: fmt.Sprintf("%s is hybrid post-quantum, below the CNSA 2.0 level: %s. It still protects a recorded session against a quantum attacker; prefer SecP384r1MLKEM1024 where CNSA 2.0 is required.", n.Asset.Algorithm, why)}
 }
 
 // misconfigAction picks the remediation for a misconfiguration from what the
