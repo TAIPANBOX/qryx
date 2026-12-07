@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml/badge.svg)](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.27-00ADD8.svg)
-![tests](https://img.shields.io/badge/tests-416-brightgreen.svg)
+![tests](https://img.shields.io/badge/tests-420-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/phase-4%20(governance)-success.svg)
 
@@ -555,6 +555,7 @@ qryx fix --write <path>                # apply them in place (e.g. raise RSA key
 qryx fix --open-pr <path>              # apply, branch, commit and open a GitHub PR (git+gh)
 
 qryx tls example.com:443               # probe a live endpoint's TLS posture, incl. its key exchange group
+qryx tls --format targets a.example:443 b.example:443   # one row per endpoint: is its key exchange post-quantum, is its certificate
 qryx ssh router.lan:22                 # what an SSH server offers, incl. post-quantum key exchange
 qryx bin /usr/bin/openssl              # crypto in a binary (ELF/PE/Mach-O)
 docker save app:latest -o img.tar && qryx image img.tar   # scan a container image

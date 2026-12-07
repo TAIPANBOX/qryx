@@ -65,7 +65,7 @@ func runWith(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("qryx", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		format    = fs.String("format", "human", "output format: human|cbom|html|cnsa|cnsa-html|migration|evidence|dashboard|ncsc|ncsc-html|ai-inventory")
+		format    = fs.String("format", "human", "output format: human|targets|cbom|html|cnsa|cnsa-html|migration|evidence|dashboard|ncsc|ncsc-html|ai-inventory")
 		failOn    = fs.String("fail-on", "", "exit 2 if any finding is at or above this severity: low|medium|high|critical")
 		failOnNew = fs.String("fail-on-new", "", "exit 2 if a NEW asset (vs --baseline) is at or above this severity")
 		timeout   = fs.Duration("timeout", 5*time.Second, "per-endpoint connect timeout (tls, ssh)")
@@ -330,6 +330,8 @@ func runWith(args []string, stdout, stderr io.Writer) error {
 		if *baseline != "" {
 			report.Drift(stdout, delta)
 		}
+	case "targets":
+		report.Targets(stdout, res)
 	case "cbom":
 		if err := report.CBOM(stdout, res, version); err != nil {
 			return err
