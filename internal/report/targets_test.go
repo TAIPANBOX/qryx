@@ -58,7 +58,7 @@ func TestTargetsReportsEachTargetsKeyExchangeAndAuthentication(t *testing.T) {
 	}
 	for target, want := range map[string]string{
 		"classic.example:443": "classic.example:443 X25519 no RSA-2048 no -",
-		"git.example:22":      "git.example:22 mlkem768x25519-sha256 yes Ed25519 no diffie-hellman-group1-sha1",
+		"git.example:22":      "git.example:22 mlkem768x25519-sha256 yes Ed25519 no diffie-hellman-group1-sha1(weak)",
 		"hybrid.example:443":  "hybrid.example:443 X25519MLKEM768 yes ECDSA-256 no -",
 		"pq.example:443":      "pq.example:443 X25519MLKEM768 yes ML-DSA-65 yes -",
 	} {
@@ -121,5 +121,128 @@ func TestTargetsSortsEveryRowByTarget(t *testing.T) {
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("rows out of order\n got %v\nwant %v", got, want)
+	}
+}
+
+// A post-quantum key exchange beside a classical one is not a post-quantum
+// target, by the same rule as authentication: the classical half is what
+// harvest-now-decrypt-later records.
+func TestTargetsCallsAMixedKeyExchangeClassical(t *testing.T) {
+	res := &scan.Result{Findings: []model.Finding{
+		probeFinding("d/file.go", model.TypeAlgorithm, model.PrimitiveKeyExch, "ECDH", 0, model.RiskQuantumVulnerable),
+		probeFinding("d/file.go", model.TypeAlgorithm, model.PrimitiveKeyExch, "ML-KEM-768", 0, model.RiskNone),
+	}}
+	out := targetsOut(res)
+	if want := "d/file.go ECDH,ML-KEM-768 no"; !strings.Contains(out, want) {
+		t.Errorf("mixed key exchange must read %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "1 targets: 0 with post-quantum key exchange") {
+		t.Errorf("a mixed target must not be counted post-quantum:\n%s", out)
+	}
+}
+
+// A group the probe could not name carries no risk because nothing graded it
+// (invariant 21), not because it is post-quantum. It must not read as "yes".
+func TestTargetsDoesNotCallAnUnnamedGroupPostQuantum(t *testing.T) {
+	res := &scan.Result{Findings: []model.Finding{
+		probeFinding("odd.example:443", model.TypeAlgorithm, model.PrimitiveKeyExch, "group 0x0100", 0, model.RiskNone),
+	}}
+	out := targetsOut(res)
+	if want := "odd.example:443 group 0x0100 unknown"; !strings.Contains(out, want) {
+		t.Errorf("an unnamed group must read %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "1 targets: 0 with post-quantum key exchange") {
+		t.Errorf("an unnamed group must not be counted post-quantum:\n%s", out)
+	}
+}
+
+// A target whose only key exchange is a weak one was seen, and is classical.
+func TestTargetsShowsAWeakOnlyKeyExchangeAsClassical(t *testing.T) {
+	res := &scan.Result{Findings: []model.Finding{
+		probeFinding("old.example:22", model.TypeAlgorithm, model.PrimitiveKeyExch, "diffie-hellman-group1-sha1", 0, model.RiskWeak),
+	}}
+	out := targetsOut(res)
+	if want := "old.example:22 diffie-hellman-group1-sha1 no - - diffie-hellman-group1-sha1(weak)"; !strings.Contains(out, want) {
+		t.Errorf("a weak-only key exchange must read %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "no key exchange seen") {
+		t.Errorf("a weak key exchange was seen:\n%s", out)
+	}
+}
+
+// OTHER RISKS says what is wrong, not only which algorithm it is wrong about.
+func TestTargetsNamesTheRiskBesideTheAlgorithm(t *testing.T) {
+	cert, sig := model.TypeCertificate, model.PrimitiveSignature
+	res := &scan.Result{Findings: []model.Finding{
+		probeFinding("a.example:443", cert, sig, "RSA", 2048, model.RiskExpired),
+		probeFinding("b.example:443", cert, sig, "", 0, model.RiskExpired),
+		probeFinding("c.example:443", model.TypeProtocol, model.PrimitiveTLS, "TLS", 0, model.RiskMisconfig),
+	}}
+	out := targetsOut(res)
+	for _, want := range []string{
+		"a.example:443 - - - - RSA-2048(expired)",
+		"b.example:443 - - - - (expired)",
+		"c.example:443 - - - - TLS(misconfig)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in:\n%s", want, out)
+		}
+	}
+}
+
+// Every standardised post-quantum signature family is post-quantum, not only
+// the two FIPS ones: CNSA 2.0 approves LMS and XMSS for firmware signing.
+func TestTargetsCountsEveryPostQuantumSignatureFamily(t *testing.T) {
+	for _, algo := range []string{"ML-DSA-87", "SLH-DSA", "LMS", "HSS", "XMSS", "XMSSMT", "Dilithium3", "MLDSA65-ECDSA-P256"} {
+		res := &scan.Result{Findings: []model.Finding{
+			probeFinding("fw.bin", model.TypeAlgorithm, model.PrimitiveSignature, algo, 0, model.RiskNone),
+		}}
+		if out := targetsOut(res); !strings.Contains(out, algo+" yes") {
+			t.Errorf("%s must read post-quantum:\n%s", algo, out)
+		}
+	}
+	for _, algo := range []string{"Ed25519", "ECDSA", "RSA", "SHA-384"} {
+		res := &scan.Result{Findings: []model.Finding{
+			probeFinding("fw.bin", model.TypeAlgorithm, model.PrimitiveSignature, algo, 0, model.RiskQuantumVulnerable),
+		}}
+		if out := targetsOut(res); strings.Contains(out, algo+" yes") {
+			t.Errorf("%s must not read post-quantum:\n%s", algo, out)
+		}
+	}
+}
+
+// A certificate whose key the source could not name (an agent passport that
+// declares an x509 binding) is not an authentication verdict.
+func TestTargetsGivesNoVerdictOnAnUnnamedCertificateKey(t *testing.T) {
+	res := &scan.Result{Findings: []model.Finding{
+		probeFinding("agents/a.json", model.TypeCertificate, model.PrimitiveUnknown, "X509", 0, model.RiskNone),
+		probeFinding("odd.example:443", model.TypeCertificate, model.PrimitiveUnknown, "", 0, model.RiskNone),
+	}}
+	out := targetsOut(res)
+	for _, want := range []string{"agents/a.json - - X509 unknown", "odd.example:443 - - X509 unknown"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("an unnamed certificate key must read %q:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(out, "0 with post-quantum authentication") {
+		t.Errorf("an unnamed key must not count as post-quantum:\n%s", out)
+	}
+}
+
+func targetsOut(res *scan.Result) string {
+	var buf bytes.Buffer
+	Targets(&buf, res)
+	return strings.Join(strings.Fields(strings.ReplaceAll(buf.String(), "\n", " \n ")), " ")
+}
+
+// Every hybrid the probes name is post-quantum, TLS and SSH alike.
+func TestTargetsCountsEveryPostQuantumKeyExchangeFamily(t *testing.T) {
+	for _, algo := range []string{"X25519MLKEM768", "SecP384r1MLKEM1024", "mlkem768x25519-sha256", "sntrup761x25519-sha512", "ML-KEM-1024"} {
+		res := &scan.Result{Findings: []model.Finding{
+			probeFinding("h.example:22", model.TypeAlgorithm, model.PrimitiveKeyExch, algo, 0, model.RiskNone),
+		}}
+		if out := targetsOut(res); !strings.Contains(out, algo+" yes") {
+			t.Errorf("%s must read post-quantum:\n%s", algo, out)
+		}
 	}
 }

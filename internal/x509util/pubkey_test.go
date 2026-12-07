@@ -4,6 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -109,5 +110,30 @@ func TestAnUnrecognisedKeyIsUnknownAndNotADefault(t *testing.T) {
 		t.Fatalf("PublicKeyInfo on an unrecognised key = (%q, %d, %v), "+
 			"want (\"\", 0, PrimitiveUnknown): naming an algorithm here would "+
 			"produce a rating for a key nothing understood", alg, bits, prim)
+	}
+}
+
+// A certificate whose key is ML-DSA is the one this scanner exists to find, and
+// Go 1.27's parser hands it over as *mldsa.PublicKey. Read as unknown, the
+// post-quantum certificate vanished from every report that rates
+// authentication. The parameter set is the verdict (CNSA 2.0 approves 87 only),
+// so it is part of the name.
+func TestPublicKeyInfoReadsMLDSACertificatesByParameterSet(t *testing.T) {
+	for _, tc := range []struct {
+		params mldsa.Parameters
+		want   string
+	}{
+		{mldsa.MLDSA44(), "ML-DSA-44"},
+		{mldsa.MLDSA65(), "ML-DSA-65"},
+		{mldsa.MLDSA87(), "ML-DSA-87"},
+	} {
+		key, err := mldsa.GenerateKey(tc.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		algo, _, prim := PublicKeyInfo(certFor(t, key.PublicKey(), key))
+		if algo != tc.want || prim != model.PrimitiveSignature {
+			t.Errorf("%s certificate read as (%q, %q), want (%q, signature)", tc.params, algo, prim, tc.want)
+		}
 	}
 }

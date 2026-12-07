@@ -13,10 +13,19 @@ import (
 	"github.com/TAIPANBOX/qryx/internal/scan"
 )
 
+// pqVerdict is what one asset says about its column.
+type pqVerdict int
+
+const (
+	pqYes pqVerdict = iota
+	pqUnknown
+	pqNo
+)
+
 // targetRow is what one target (a probed host:port, or a scanned file) showed.
 type targetRow struct {
-	kex, auth, other []string
-	kexPQ, authPQ    bool
+	kex, auth, other, weakKex []string
+	kexV, authV               []pqVerdict
 }
 
 // Targets writes one row per target: the key exchange it agreed or offered and
@@ -25,10 +34,19 @@ type targetRow struct {
 // The human table answers "which algorithms"; a probe run over many endpoints
 // asks "which endpoint is still classical", and this is that view of the same
 // graph.
+//
+// A column is "yes" only when everything in it is post-quantum: a classical
+// key beside a post-quantum one is still what an attacker records or forges.
+// It is "unknown" when nothing in it is classical but something could not be
+// named, because no risk on an unnamed algorithm means nothing graded it, not
+// that it is safe (invariant 21).
 func Targets(w io.Writer, res *scan.Result) {
 	nodes := graph.Build(res.Findings)
 	rows := map[string]*targetRow{}
 	get := func(t string) *targetRow {
+		if t == "" {
+			t = "(no location)"
+		}
 		if rows[t] == nil {
 			rows[t] = &targetRow{}
 		}
@@ -50,24 +68,34 @@ func Targets(w io.Writer, res *scan.Result) {
 			if prim == "" {
 				prim = n.Asset.Primitive
 			}
+			isAuth := n.Asset.Type == model.TypeCertificate || prim == model.PrimitiveSignature
 			switch {
-			case class != model.RiskNone && class != model.RiskQuantumVulnerable && class != model.RiskWeak,
-				class == model.RiskWeak && prim == model.PrimitiveKeyExch:
-				r.other = appendOnce(r.other, name)
+			case class != model.RiskNone && class != model.RiskQuantumVulnerable && class != model.RiskWeak:
+				r.other = appendOnce(r.other, riskLabel(name, class))
+			case class == model.RiskWeak && prim == model.PrimitiveKeyExch:
+				// A weak group the server still offers beside the one it agreed
+				// is a risk, not the agreed exchange; it fills the column only
+				// when nothing else was seen (below).
+				r.weakKex = appendOnce(r.weakKex, name)
+				r.other = appendOnce(r.other, riskLabel(name, class))
 			case prim == model.PrimitiveKeyExch:
-				r.kex = appendOnce(r.kex, name)
-				// The probe that saw a key exchange sets its verdict (invariant
-				// 21): no risk on a key exchange means a post-quantum one.
-				if class == model.RiskNone {
-					r.kexPQ = true
+				if !contains(r.kex, name) {
+					r.kex = append(r.kex, name)
+					r.kexV = append(r.kexV, verdict(class, name, isPQKeyExchange))
 				}
-			case n.Asset.Type == model.TypeCertificate || prim == model.PrimitiveSignature:
-				r.auth = appendOnce(r.auth, name)
+			case isAuth:
+				if name == "" {
+					name = "X509"
+				}
+				if !contains(r.auth, name) {
+					r.auth = append(r.auth, name)
+					r.authV = append(r.authV, verdict(class, name, isPQSignature))
+				}
 				if class == model.RiskWeak {
-					r.other = appendOnce(r.other, name)
+					r.other = appendOnce(r.other, riskLabel(name, class))
 				}
 			case class == model.RiskWeak:
-				r.other = appendOnce(r.other, name)
+				r.other = appendOnce(r.other, riskLabel(name, class))
 				// Anything else (the TLS or SSH protocol marker, a sound hash) says
 				// nothing about either column and is not a risk: the target keeps
 				// its row and nothing more.
@@ -92,19 +120,17 @@ func Targets(w io.Writer, res *scan.Result) {
 	fmt.Fprintln(tw, "TARGET\tKEY EXCHANGE\tPQ\tAUTHENTICATION\tPQ\tOTHER RISKS")
 	for _, t := range targets {
 		r := rows[t]
-		// Authentication is post-quantum only when everything presented is: a
-		// classical key beside a post-quantum one is still forgeable.
-		r.authPQ = len(r.auth) > 0
-		for _, a := range r.auth {
-			if !isPQSignature(a) {
-				r.authPQ = false
+		if len(r.kex) == 0 && len(r.weakKex) > 0 {
+			for _, k := range r.weakKex {
+				r.kex = append(r.kex, k)
+				r.kexV = append(r.kexV, pqNo)
 			}
 		}
-		kexPQ, authPQ := yesNo(r.kexPQ, len(r.kex)), yesNo(r.authPQ, len(r.auth))
-		if r.kexPQ {
+		kexPQ, authPQ := column(r.kexV), column(r.authV)
+		if kexPQ == "yes" {
 			pqKex++
 		}
-		if r.authPQ {
+		if authPQ == "yes" {
 			pqAuth++
 		}
 		if len(r.kex) == 0 {
@@ -122,20 +148,67 @@ func Targets(w io.Writer, res *scan.Result) {
 	fmt.Fprintln(w)
 }
 
-// isPQSignature reports an ML-DSA or SLH-DSA name, alone or inside a composite.
-func isPQSignature(name string) bool {
-	c := risk.Compact(name)
-	return strings.Contains(c, "MLDSA") || strings.Contains(c, "SLHDSA")
+// verdict rates one asset: any risk is classical, a recognised post-quantum
+// name is post-quantum, and anything else is unknown.
+func verdict(class model.RiskClass, name string, isPQ func(string) bool) pqVerdict {
+	switch {
+	case class != model.RiskNone:
+		return pqNo
+	case isPQ(name):
+		return pqYes
+	}
+	return pqUnknown
 }
 
-func yesNo(v bool, n int) string {
-	switch {
-	case n == 0:
+// column folds a column's verdicts: the worst one wins.
+func column(vs []pqVerdict) string {
+	if len(vs) == 0 {
 		return "-"
-	case v:
-		return "yes"
 	}
-	return "no"
+	worst := pqYes
+	for _, v := range vs {
+		if v > worst {
+			worst = v
+		}
+	}
+	switch worst {
+	case pqNo:
+		return "no"
+	case pqUnknown:
+		return "unknown"
+	}
+	return "yes"
+}
+
+// isPQKeyExchange reports an ML-KEM, NTRU Prime or Kyber name, alone or inside
+// a hybrid (X25519MLKEM768, mlkem768x25519-sha256, sntrup761x25519-sha512).
+func isPQKeyExchange(name string) bool {
+	c := risk.Compact(name)
+	return strings.Contains(c, "MLKEM") || strings.Contains(c, "SNTRUP") || strings.Contains(c, "KYBER")
+}
+
+// isPQSignature reports a post-quantum signature name, alone or inside a
+// composite: ML-DSA, SLH-DSA and their pre-standard names, and the stateful
+// hash-based schemes CNSA 2.0 approves for firmware (LMS, HSS, XMSS).
+func isPQSignature(name string) bool {
+	c := risk.Compact(name)
+	for _, fam := range []string{"MLDSA", "SLHDSA", "DILITHIUM", "SPHINCS", "FALCON", "FNDSA"} {
+		if strings.Contains(c, fam) {
+			return true
+		}
+	}
+	for _, fam := range []string{"LMS", "HSS", "XMSS"} {
+		if strings.HasPrefix(c, fam) {
+			return true
+		}
+	}
+	return false
+}
+
+// riskLabel names the risk beside the algorithm it is about, so "expired" is
+// read as expired and not as one more algorithm name.
+func riskLabel(name string, class model.RiskClass) string {
+	return fmt.Sprintf("%s(%s)", name, class)
 }
 
 func dash(xs []string) string {
@@ -147,11 +220,18 @@ func dash(xs []string) string {
 	return strings.Join(s, ",")
 }
 
-func appendOnce(xs []string, x string) []string {
+func contains(xs []string, x string) bool {
 	for _, have := range xs {
 		if have == x {
-			return xs
+			return true
 		}
+	}
+	return false
+}
+
+func appendOnce(xs []string, x string) []string {
+	if contains(xs, x) {
+		return xs
 	}
 	return append(xs, x)
 }
