@@ -6,8 +6,10 @@ import (
 	"go/token"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/TAIPANBOX/qryx/internal/model"
+	"github.com/TAIPANBOX/qryx/internal/risk"
 	"github.com/TAIPANBOX/qryx/internal/scan"
 )
 
@@ -33,6 +35,61 @@ var goCryptoPkgs = map[string]goPkg{
 	"crypto/ed25519": {"Ed25519", model.PrimitiveSignature},
 	"crypto/dsa":     {"DSA", model.PrimitiveSignature},
 	"crypto/ecdh":    {"ECDH", model.PrimitiveKeyExch},
+	// The post-quantum half of the standard library, and the scheme that
+	// carries it. Their assets are named per selector (goSelectorAlgo), because
+	// the package alone states no parameter set and CNSA 2.0 grades by one.
+	"crypto/mlkem": {"ML-KEM", model.PrimitiveKeyExch},
+	"crypto/mldsa": {"ML-DSA", model.PrimitiveSignature},
+	"crypto/hpke":  {"HPKE", model.PrimitiveKeyExch},
+	"crypto/sha3":  {"SHA3", model.PrimitiveHash},
+}
+
+// hpkeKEMs names the asset each crypto/hpke KEM constructor stands for. The
+// hybrids take the names the TLS probe gives the same pairing, so one asset is
+// one node whichever source saw it. Every other hpke selector (Seal, the KDFs,
+// the AEADs) is not key encapsulation and is not a finding.
+var hpkeKEMs = map[string]goPkg{
+	"MLKEM768X25519": {"X25519MLKEM768", model.PrimitiveKeyExch},
+	"MLKEM768P256":   {"SecP256r1MLKEM768", model.PrimitiveKeyExch},
+	"MLKEM1024P384":  {"SecP384r1MLKEM1024", model.PrimitiveKeyExch},
+	"MLKEM768":       {"ML-KEM-768", model.PrimitiveKeyExch},
+	"MLKEM1024":      {"ML-KEM-1024", model.PrimitiveKeyExch},
+	"DHKEM":          {"ECDH", model.PrimitiveKeyExch},
+}
+
+// goSelectorAlgo names the asset one selector on a crypto package stands for,
+// or reports false when that selector is not a finding at all. Packages whose
+// one name says everything keep it.
+func goSelectorAlgo(meta goPkg, sel string) (goPkg, bool) {
+	switch meta.algo {
+	case "HPKE":
+		m, ok := hpkeKEMs[sel]
+		return m, ok
+	case "ML-DSA":
+		for _, set := range []string{"44", "65", "87"} {
+			if sel == "MLDSA"+set {
+				return goPkg{"ML-DSA-" + set, meta.prim}, true
+			}
+		}
+	case "ML-KEM":
+		for _, set := range []string{"1024", "768"} {
+			if strings.Contains(sel, set) {
+				return goPkg{"ML-KEM-" + set, meta.prim}, true
+			}
+		}
+	case "SHA3":
+		for _, size := range []string{"224", "256", "384", "512"} {
+			if sel == "Sum"+size || sel == "New"+size {
+				return goPkg{"SHA3-" + size, meta.prim}, true
+			}
+		}
+		for _, size := range []string{"128", "256"} {
+			if strings.HasSuffix(sel, "SHAKE"+size) {
+				return goPkg{"SHAKE" + size, meta.prim}, true
+			}
+		}
+	}
+	return meta, true
 }
 
 // GoAST detects cryptographic usage in Go source via the standard go/ast
@@ -100,6 +157,10 @@ func (g *GoAST) Detect(f scan.File) []model.Finding {
 				return true
 			}
 			handled[sel.Pos()] = true
+			meta, ok = goSelectorAlgo(meta, sel.Sel.Name)
+			if !ok {
+				return true
+			}
 			asset := model.Asset{Type: model.TypeAlgorithm, Algorithm: meta.algo, Primitive: meta.prim}
 			if meta.algo == "RSA" {
 				asset.KeySize = rsaKeyBits(sel.Sel.Name, node)
@@ -113,11 +174,41 @@ func (g *GoAST) Detect(f scan.File) []model.Finding {
 			if !ok {
 				return true
 			}
+			meta, ok = goSelectorAlgo(meta, node.Sel.Name)
+			if !ok {
+				return true
+			}
 			asset := model.Asset{Type: model.TypeAlgorithm, Algorithm: meta.algo, Primitive: meta.prim}
 			out = append(out, finding(f.Path, fset, node, asset, g.Name(), ""))
 		}
 		return true
 	})
+	return dropSizelessPQ(out)
+}
+
+// dropSizelessPQ removes the family-only ML-KEM or ML-DSA findings of a file
+// that also names that family's parameter set. mldsa.Verify beside
+// mldsa.MLDSA65() is one ML-DSA-65 asset, not that plus an "ML-DSA" the CNSA
+// report could only grade as unreadable; a file that names no size keeps its
+// family finding, so the asset is still inventoried. The same rule as the Rust
+// detector's.
+func dropSizelessPQ(in []model.Finding) []model.Finding {
+	sized := map[string]bool{}
+	for _, f := range in {
+		if pq, ok := risk.ParsePQIdentifier(f.Asset.Algorithm); ok && pq.Set != "" && pq.Name() == f.Asset.Algorithm {
+			sized[pq.Family] = true
+		}
+	}
+	if len(sized) == 0 {
+		return in
+	}
+	out := in[:0]
+	for _, f := range in {
+		if sized[f.Asset.Algorithm] {
+			continue
+		}
+		out = append(out, f)
+	}
 	return out
 }
 
