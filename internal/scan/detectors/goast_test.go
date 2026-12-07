@@ -78,3 +78,129 @@ func TestGoASTCountsAFileItCouldNotParse(t *testing.T) {
 		t.Errorf("Unparsed() = %d after a file that parses cleanly, want 1", g.Unparsed())
 	}
 }
+
+// algos collects the algorithm names a detection produced, with their count.
+func algos(t *testing.T, src string) map[string]int {
+	t.Helper()
+	got := NewGoAST().Detect(scan.File{Path: "pq.go", Content: []byte(src)})
+	out := map[string]int{}
+	for _, f := range got {
+		out[f.Asset.Algorithm]++
+	}
+	return out
+}
+
+// Go's standard library ships ML-DSA (crypto/mldsa) and ML-KEM (crypto/mlkem).
+// A detector table without them reports a service that signs with ML-DSA-65 as
+// having no post-quantum key at all, which is the opposite of the truth.
+func TestGoASTReportsStdlibMLDSAByParameterSet(t *testing.T) {
+	got := algos(t, `package x
+
+import (
+	"crypto/mldsa"
+	"crypto/rand"
+)
+
+func f(b, msg, sig []byte) {
+	k, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	_, _ = k.Sign(rand.Reader, msg, nil)
+	pk, _ := mldsa.NewPublicKey(mldsa.MLDSA87(), b)
+	_ = mldsa.Verify(pk, msg, sig, &mldsa.Options{})
+}
+`)
+	if got["ML-DSA-65"] == 0 || got["ML-DSA-87"] == 0 {
+		t.Fatalf("want ML-DSA-65 and ML-DSA-87, got %v", got)
+	}
+	// The file states its sizes, so a sizeless "ML-DSA" beside them would be a
+	// finding the CNSA report can only call unreadable.
+	if got["ML-DSA"] != 0 {
+		t.Errorf("a file that names its parameter sets reported a sizeless ML-DSA too: %v", got)
+	}
+}
+
+func TestGoASTReportsStdlibMLKEMByParameterSet(t *testing.T) {
+	got := algos(t, `package x
+
+import "crypto/mlkem"
+
+var held *mlkem.DecapsulationKey768
+
+func f(b []byte) {
+	dk, _ := mlkem.GenerateKey768()
+	_, _ = mlkem.NewEncapsulationKey1024(b)
+	_ = dk
+}
+`)
+	if got["ML-KEM-768"] == 0 || got["ML-KEM-1024"] == 0 {
+		t.Fatalf("want ML-KEM-768 and ML-KEM-1024, got %v", got)
+	}
+	if got["ML-KEM"] != 0 {
+		t.Errorf("a file that names its parameter sets reported a sizeless ML-KEM too: %v", got)
+	}
+
+	// A file that only names a constant states no size: the family is reported,
+	// so the asset is inventoried and graded as unreadable rather than missing.
+	bare := algos(t, `package x
+
+import "crypto/mlkem"
+
+const n = mlkem.SharedKeySize
+`)
+	if bare["ML-KEM"] != 1 {
+		t.Errorf("a sizeless use must still be reported once as ML-KEM, got %v", bare)
+	}
+}
+
+// crypto/hpke is a scheme, not an algorithm: only its KEM constructors say what
+// protects the key, and the hybrids are named as the TLS probe names them, so
+// one asset is one node whichever source saw it.
+func TestGoASTReportsHPKEKeyEncapsulation(t *testing.T) {
+	got := algos(t, `package x
+
+import (
+	"crypto/ecdh"
+	"crypto/hpke"
+)
+
+func f(pk hpke.PublicKey, msg []byte) {
+	_ = hpke.MLKEM768X25519()
+	_ = hpke.MLKEM768P256()
+	_ = hpke.MLKEM1024P384()
+	_ = hpke.MLKEM768()
+	_ = hpke.DHKEM(ecdh.X25519())
+	_, _ = hpke.Seal(pk, hpke.HKDFSHA256(), hpke.AES256GCM(), nil, msg)
+}
+`)
+	for _, want := range []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "ML-KEM-768"} {
+		if got[want] != 1 {
+			t.Errorf("want one %s, got %v", want, got)
+		}
+	}
+	// DHKEM is classical key agreement; ecdh.X25519 already reports ECDH too.
+	if got["ECDH"] < 2 {
+		t.Errorf("want DHKEM reported as classical ECDH, got %v", got)
+	}
+	// Seal, the KDF and the AEAD are not key encapsulation and say nothing about
+	// quantum risk: no finding may carry the scheme's own name.
+	if got["HPKE"] != 0 {
+		t.Errorf("hpke selectors that are not KEMs must not be findings, got %v", got)
+	}
+}
+
+func TestGoASTReportsSHA3BySize(t *testing.T) {
+	got := algos(t, `package x
+
+import "crypto/sha3"
+
+func f(b []byte) {
+	_ = sha3.Sum256(b)
+	_ = sha3.New384()
+	_ = sha3.SumSHAKE256(b, 64)
+}
+`)
+	for _, want := range []string{"SHA3-256", "SHA3-384", "SHAKE256"} {
+		if got[want] != 1 {
+			t.Errorf("want one %s, got %v", want, got)
+		}
+	}
+}
