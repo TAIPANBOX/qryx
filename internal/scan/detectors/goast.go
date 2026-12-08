@@ -67,7 +67,9 @@ func goSelectorAlgo(meta goPkg, sel string) (goPkg, bool) {
 		return m, ok
 	case "ML-DSA":
 		for _, set := range []string{"44", "65", "87"} {
-			if sel == "MLDSA"+set {
+			// MLDSA65() and the MLDSA65SignatureSize / MLDSA65PublicKeySize
+			// constants all name the set.
+			if strings.HasPrefix(sel, "MLDSA"+set) {
 				return goPkg{"ML-DSA-" + set, meta.prim}, true
 			}
 		}
