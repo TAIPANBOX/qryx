@@ -204,3 +204,25 @@ func f(b []byte) {
 		}
 	}
 }
+
+// A file that names ML-DSA only through its size constants still states its
+// parameter set, and a sized constant beside a sized constructor must not be
+// dropped as if it were the sizeless family name.
+func TestGoASTReadsMLDSASizeConstantsAsTheParameterSet(t *testing.T) {
+	got := algos(t, `package x
+
+import "crypto/mldsa"
+
+var sig [mldsa.MLDSA87SignatureSize]byte
+
+func f() { _, _ = mldsa.GenerateKey(mldsa.MLDSA44()); _ = mldsa.MLDSA65PublicKeySize }
+`)
+	for _, want := range []string{"ML-DSA-87", "ML-DSA-44", "ML-DSA-65"} {
+		if got[want] == 0 {
+			t.Errorf("want %s, got %v", want, got)
+		}
+	}
+	if got["ML-DSA"] != 0 {
+		t.Errorf("a size constant read as the sizeless family: %v", got)
+	}
+}

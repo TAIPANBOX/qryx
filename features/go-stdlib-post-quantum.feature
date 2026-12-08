@@ -39,3 +39,10 @@ Feature: Go source that uses the standard library's post-quantum packages is inv
     Given Go source that calls sha3.Sum256, sha3.New384 and sha3.SumSHAKE256
     When the source is scanned
     Then SHA3-256, SHA3-384 and SHAKE256 are reported
+
+  # @test:TestGoASTReadsMLDSASizeConstantsAsTheParameterSet
+  Scenario: ML-DSA size constants name the parameter set
+    Given Go source that uses mldsa.MLDSA87SignatureSize, mldsa.MLDSA65PublicKeySize and mldsa.MLDSA44()
+    When the source is scanned
+    Then ML-DSA-87, ML-DSA-65 and ML-DSA-44 are reported
+    And no sizeless ML-DSA is reported
