@@ -166,13 +166,13 @@ echo "=== faults each gate must catch ==="
 # genuinely undeclared dependency without moving go.sum or touching the build.
 run_case "declared-deps: an undeclared direct dependency" fail \
 	'./scripts/declared-deps.sh' \
-	"$(py 'edit("go.mod", "github.com/gowebpki/jcs v1.0.1 // indirect", "github.com/gowebpki/jcs v1.0.1")')" \
+	"$(py 'edit("go.mod", "github.com/gowebpki/jcs v1.0.2 // indirect", "github.com/gowebpki/jcs v1.0.2")')" \
 	"undeclared direct dependency"
 
 # The reverse direction: the allow-list describing a repo that no longer exists.
 run_case "declared-deps: an allowed dependency gone from go.mod" fail \
 	'./scripts/declared-deps.sh' \
-	"$(py 'edit("go.mod", "\tgithub.com/zclconf/go-cty v1.16.3\n", "")')" \
+	"$(py 'edit("go.mod", "\tgithub.com/zclconf/go-cty v1.20.0\n", "")')" \
 	"no longer a direct dependency"
 
 run_case "readme-numbers: a stale test badge" fail \
@@ -199,7 +199,7 @@ echo "=== and what they must NOT catch ==="
 
 run_case "declared-deps: another indirect dependency added" pass \
 	'./scripts/declared-deps.sh' \
-	"$(py 'edit("go.mod", "\tgithub.com/gowebpki/jcs v1.0.1 // indirect", "\tgithub.com/gowebpki/jcs v1.0.1 // indirect\n\tgithub.com/kr/pretty v0.3.1 // indirect")')"
+	"$(py 'edit("go.mod", "\tgithub.com/gowebpki/jcs v1.0.2 // indirect", "\tgithub.com/gowebpki/jcs v1.0.2 // indirect\n\tgithub.com/kr/pretty v0.3.1 // indirect")')"
 
 run_case "readme-numbers: a badge-shaped number elsewhere in the README" pass \
 	'./scripts/readme-numbers.sh' \
