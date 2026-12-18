@@ -8,7 +8,7 @@ require (
 	cloud.google.com/go/kms v1.37.0
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys v1.6.0
-	github.com/TAIPANBOX/agent-stack-go/v2 v2.0.3
+	github.com/TAIPANBOX/agent-stack-go/v2 v2.1.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.28
 	github.com/aws/aws-sdk-go-v2/service/acm v1.53.2
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.4
