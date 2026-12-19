@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 
-# `go.mod` requires `go 1.27` with `toolchain go1.27.4`: `crypto/mldsa` (FIPS
+# `go.mod` requires `go 1.27` with `toolchain go1.27.5`: `crypto/mldsa` (FIPS
 # 204) is stdlib as of 1.27, and taking it over a third-party crypto library
 # was a decision the user approved directly.
 #

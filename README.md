@@ -380,7 +380,7 @@ qryx is a security tool, so its own build is held to the standard it audits
 others against. A dedicated `security` CI job runs `govulncheck`
 against every dependency and `gosec` static analysis on every push to `main`;
 the results are in each run's log, not in this file. Every job in CI pins the
-same toolchain `go.mod` asks for (`1.27.4`), because until 1 August 2026 the workflows said `1.26.5` while
+same toolchain `go.mod` asks for (`1.27.5`), because until 1 August 2026 the workflows said `1.26.5` while
 `go.mod` said 1.27, and Go quietly downloaded the newer toolchain rather than
 failing: the pin said one thing and the build did another. Every gosec finding was either fixed (scoped file reads via
 `os.Root`, tightened file/dir permissions, explicit handling of best-effort
