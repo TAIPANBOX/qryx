@@ -1,0 +1,39 @@
+{
+  "tool": "qryx",
+  "version": "v1.2.2",
+  "standard": "CNSA 2.0",
+  "generatedAt": "2026-12-25T08:03:08Z",
+  "root": "agents://agents",
+  "summary": {
+    "compliant": 0,
+    "nonCompliant": 0,
+    "issues": 0,
+    "notAssessed": 1,
+    "total": 1,
+    "scorePct": 0,
+    "bySeverity": {}
+  },
+  "assets": [
+    {
+      "algorithm": "X509",
+      "type": "certificate",
+      "status": "not-assessed",
+      "deadline": "n/a",
+      "action": "Not assessed: qryx has no CNSA 2.0 rule for X509. It is neither approved nor rejected here; grade it by hand before relying on the score.",
+      "occurrences": 1,
+      "locations": [
+        "agents/p.json"
+      ],
+      "tags": {
+        "agent_id": "agent://acme.example/support/bot",
+        "owner": "user://acme.example/оксана\u003c\u0026\u003e"
+      }
+    }
+  ],
+  "digest": "sha256:c5a15d315ff5d6c9bc435b49a77fdc2c15707cf93a68ab1c63f53fdfd6bc6834",
+  "signature": {
+    "alg": "ecdsa-p256",
+    "value": "MEYCIQCKFLJoJ5RoUKCfhpZtmB8yGDg7mYs2UvPVWcACChhBjgIhAIsd0OtumJxLzccmroasTHtFrz4SQOwerI+g7ZLEh9md",
+    "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEuwKF5sWbbvXFnRltZCxzHsZZMRocLYCqCSrtq3QQkIHGnTh4IC+NqJmECze2J/MDQioUeW6qxtrgtXl5GNr15A=="
+  }
+}

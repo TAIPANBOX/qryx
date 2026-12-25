@@ -40,16 +40,26 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/TAIPANBOX/agent-stack-go/v2/event"
+	sharedpassport "github.com/TAIPANBOX/agent-stack-go/v2/passport"
 	"github.com/TAIPANBOX/qryx/internal/model"
 )
 
 const (
-	passportSchema = "taipanbox.dev/agent-passport/v0.1" // #nosec G101 -- schema identifier string ("Passport" substring), not a credential
-	eventSchema    = "taipanbox.dev/agent-event/v0.1"
-	eventSchemaV02 = "taipanbox.dev/agent-event/v0.2"
+	passportSchema    = "taipanbox.dev/agent-passport/v0.1" // #nosec G101 -- schema identifier string ("Passport" substring), not a credential
+	passportSchemaV10 = "taipanbox.dev/agent-passport/v1.0" // #nosec G101 -- schema identifier string, not a credential
+	eventSchema       = "taipanbox.dev/agent-event/v0.1"
+	eventSchemaV02    = "taipanbox.dev/agent-event/v0.2"
+	eventSchemaV10    = "taipanbox.dev/agent-event/v1.0"
+	eventSchemaV03    = "taipanbox.dev/agent-event/v0.3" // claimed subjects only
+
+	// claimedPrefix marks a subject a process claimed about itself (SPEC.md
+	// §3.3). This connector has no meaning for such a subject, so it takes no
+	// identity from it, whatever version stamped it (SPEC.md §6.4.1).
+	claimedPrefix = "claimed:"
 )
 
 // passport is the subset of the Agent Passport document (SPEC.md §4) this
@@ -159,29 +169,56 @@ func scanFile(path string, content []byte) []model.Finding {
 	}
 
 	var p passport
-	if err := json.Unmarshal(trimmed, &p); err == nil && p.Schema == passportSchema {
-		return passportFindings(path, p)
+	if err := json.Unmarshal(trimmed, &p); err == nil {
+		// A passport is an established identity; agent_id comes out of it.
+		if (p.Schema == passportSchema || p.Schema == passportSchemaV10) && claimsSubject(trimmed, "id") {
+			fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: refused: the passport id is a claimed: subject\n", path)
+			return nil
+		}
+		switch p.Schema {
+		case passportSchema:
+			return passportFindings(path, p)
+		case passportSchemaV10:
+			// v1.0 closes the document's top level (SPEC.md §6.4.1);
+			// agent-stack-go holds that rule.
+			if _, err := sharedpassport.Parse(trimmed); err != nil {
+				fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: skipped: %v\n", path, err)
+				return nil
+			}
+			return passportFindings(path, p)
+		}
 	}
 
-	events, malformed := parseEvents(trimmed)
+	events, malformed, claimed, other := parseEvents(trimmed)
+	if claimed > 0 {
+		fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: refused %d event(s) with a claimed: subject\n", path, claimed)
+	}
+	if other > 0 {
+		fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: skipped %d event line(s) of a version this does not read\n", path, other)
+	}
 	if len(events) > 0 {
 		if malformed > 0 {
 			fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: skipped %d malformed event line(s)\n", path, malformed)
 		}
-		return eventStreamFindings(path, events, trimmed)
+		return countRefusals(eventStreamFindings(path, events, trimmed), path, claimed)
 	}
 
 	fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: not a recognized passport or event stream, skipping\n", path)
 	return nil
 }
 
-// parseEvents reads content as NDJSON, one agent-event object per line. Both
-// eventSchema (v0.1) and eventSchemaV02 (v0.2) are accepted per SPEC.md §6.4:
-// the two versions differ only in the source field (closed enum vs. open
-// string), which this connector doesn't parse, so the same agentEvent fields
-// apply to both. Lines that fail to parse, or parse but carry a schema that
-// matches neither, are counted as malformed rather than aborting the stream.
-func parseEvents(content []byte) (events []agentEvent, malformed int) {
+// parseEvents reads content as NDJSON, one agent-event object per line. v0.1,
+// v0.2 and v1.0 are accepted, as SPEC.md §6.4.1 requires: they differ in the
+// source field and in the forms agent_id may take, and the fields agentEvent
+// reads are the same in all three.
+//
+// An event with a claimed: subject is refused as an identity and counted, and
+// stays among events: the hash chain is a property of the file, judged over
+// every line, and dropping its links would report an honest stream as
+// unchained. That includes v0.3, the version stamped only on such a subject.
+// Lines of any other version are counted in other, unparsable ones in
+// malformed; neither aborts the stream.
+func parseEvents(content []byte) (events []agentEvent, malformed, claimed, other int) {
 	sc := bufio.NewScanner(bytes.NewReader(content))
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -190,13 +227,63 @@ func parseEvents(content []byte) (events []agentEvent, malformed int) {
 			continue
 		}
 		var e agentEvent
-		if err := json.Unmarshal(line, &e); err != nil || (e.Schema != eventSchema && e.Schema != eventSchemaV02) {
+		if err := json.Unmarshal(line, &e); err != nil {
 			malformed++
+			continue
+		}
+		read := e.Schema == eventSchema || e.Schema == eventSchemaV02 || e.Schema == eventSchemaV10
+		switch {
+		case (read || e.Schema == eventSchemaV03) && claimsSubject(line, "agent_id"):
+			claimed++
+		case !read:
+			other++
 			continue
 		}
 		events = append(events, e)
 	}
-	return events, malformed
+	return events, malformed, claimed, other
+}
+
+// claimsSubject reports whether any member of the object named name, in any
+// letter case and however often it is repeated, holds a claimed: subject. A
+// decoder keeps one spelling of a repeated member; another reader may keep the
+// other.
+func claimsSubject(object []byte, name string) bool {
+	dec := json.NewDecoder(bytes.NewReader(object))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return false
+		}
+		k, _ := key.(string)
+		v, _ := value.(string)
+		if strings.EqualFold(k, name) && strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), claimedPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// countRefusals states on each stream finding how many claimed: subjects were
+// refused. The tag is what reaches the signed evidence document, which keeps a
+// finding's tags and not its text; it is keyed by file, because assets of one
+// algorithm merge their tags.
+func countRefusals(findings []model.Finding, path string, claimed int) []model.Finding {
+	if claimed == 0 {
+		return findings
+	}
+	for i := range findings {
+		findings[i].Evidence += fmt.Sprintf("; %d event(s) carry a claimed: subject, refused as identities (SPEC.md §6.4.1)", claimed)
+		findings[i].Tags = map[string]string{"qryx.claimed_subjects_refused:" + path: strconv.Itoa(claimed)}
+	}
+	return findings
 }
 
 // passportFindings maps one passport's DECLARED attestation method to the

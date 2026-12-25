@@ -80,7 +80,7 @@ func TestSignVerifyRoundtrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := Verify(payload, sig); err != nil {
+			if _, err := Verify(payload, sig); err != nil {
 				t.Errorf("verify failed: %v", err)
 			}
 			if Fingerprint(sig) == "sha256:invalid" {
@@ -99,7 +99,7 @@ func TestVerifyRejectsTamperedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Verify([]byte("sha256:tampered"), sig); err == nil {
+	if _, err := Verify([]byte("sha256:tampered"), sig); err == nil {
 		t.Fatal("tampered payload must fail verification")
 	}
 }
@@ -121,7 +121,7 @@ func TestVerifyRejectsWrongKey(t *testing.T) {
 	// Swap in a different key's public key: verification must fail.
 	other, _ := b.Sign(payload)
 	sig.PublicKey = other.PublicKey
-	if err := Verify(payload, sig); err == nil {
+	if _, err := Verify(payload, sig); err == nil {
 		t.Fatal("signature must not verify against a different public key")
 	}
 }

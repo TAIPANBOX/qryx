@@ -373,8 +373,9 @@ func TestSignedEvidenceVerifiesAgainstItsPin(t *testing.T) {
 	}
 
 	unpinned, _, err := runCLI(t, "verify-evidence", doc)
-	if err != nil {
-		t.Fatal(err)
+	var code exitCode
+	if !errors.As(err, &code) || code != exitSignerUnchecked {
+		t.Fatalf("an unpinned check must end with exit status %d, got %v", exitSignerUnchecked, err)
 	}
 	i := strings.Index(unpinned, "--signer ")
 	if i < 0 {
@@ -750,6 +751,29 @@ func TestAReportThatCannotBeWrittenFailsTheRun(t *testing.T) {
 		var errb bytes.Buffer
 		if err := runWith(args, failingWriter{}, &errb); !errors.Is(err, errWrite) {
 			t.Errorf("%v: got %v, want the write error", args, err)
+		}
+	}
+}
+
+// A regression gate over a trail that holds nothing has compared nothing, so
+// it does not pass. One record is the legitimate first run.
+func TestTrendRegressionGateRefusesAnEmptyTrail(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.jsonl")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, trail := range []string{filepath.Join(dir, "no-such-trail.jsonl"), empty} {
+		for _, args := range [][]string{
+			{"trend", "--fail-on-regression", trail},
+			{"trend", "--fail-on-regression", "--html", trail},
+		} {
+			if _, _, err := runCLI(t, args...); err == nil {
+				t.Errorf("%v passed with nothing to compare", args)
+			}
+		}
+		if _, _, err := runCLI(t, "trend", trail); err != nil {
+			t.Errorf("without the gate an empty trail is only shown: %v", err)
 		}
 	}
 }

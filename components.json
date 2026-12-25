@@ -33,7 +33,11 @@
     "FINDINGS ALONE DO NOT CHANGE THE EXIT CODE. That is the part worth proving:",
     "a scan of a file with three real findings exits 0 unless a flag asked",
     "otherwise, so a caller reading 0 as `nothing found` would be wrong every",
-    "time."
+    "time.",
+    "",
+    "  qryx verify-evidence   0 verified against the named signer",
+    "                         1 the document or its signature is refused",
+    "                         4 no --signer, so who signed was not checked"
   ],
   "schema": "taipanbox.dev/components/v1",
   "repo": "TAIPANBOX/qryx",

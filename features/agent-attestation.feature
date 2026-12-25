@@ -33,6 +33,7 @@ Feature: An agent's declared attestation is never reported as verified
     Then the output says "not verified: no signer pinned"
     And the output never says VERIFIED
     And the output names the key the operator would pin
+    And the command does not exit 0
 
   # @test:TestVerifyEvidenceCIModeAcceptsThePinnedSigner
   Scenario: CI mode passes only the signer the caller named

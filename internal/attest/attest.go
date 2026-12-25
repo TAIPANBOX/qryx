@@ -129,51 +129,76 @@ func (s *Signer) Sign(payload []byte) (Signature, error) {
 	}, nil
 }
 
-// Verify checks sig over payload using the public key embedded in sig.
-func Verify(payload []byte, sig Signature) error {
-	spki, err := base64.StdEncoding.DecodeString(sig.PublicKey)
+// Verify checks sig over payload using the public key embedded in sig, and
+// returns the algorithm name that key signs under.
+//
+// The signature block is not covered by anything it signs, so each member has
+// exactly one accepted spelling: alg must be the name Sign writes for this key,
+// and value and publicKey must be the canonical base64 of their bytes. The
+// returned name is this package's own string, never the document's, and no
+// refusal carries the document's text.
+func Verify(payload []byte, sig Signature) (string, error) {
+	spki, err := decodeCanonical(sig.PublicKey)
 	if err != nil {
-		return fmt.Errorf("decode public key: %w", err)
+		return "", fmt.Errorf("decode public key: %w", err)
 	}
 	pub, err := x509.ParsePKIXPublicKey(spki)
 	if err != nil {
-		return fmt.Errorf("parse public key: %w", err)
+		return "", fmt.Errorf("parse public key: %w", err)
 	}
-	value, err := base64.StdEncoding.DecodeString(sig.Value)
+	value, err := decodeCanonical(sig.Value)
 	if err != nil {
-		return fmt.Errorf("decode signature: %w", err)
+		return "", fmt.Errorf("decode signature: %w", err)
 	}
 
-	switch {
-	case sig.Alg == algEd25519:
-		k, ok := pub.(ed25519.PublicKey)
-		if !ok {
-			return fmt.Errorf("public key is not ed25519")
-		}
-		if !ed25519.Verify(k, payload, value) {
+	var alg string
+	var verify func() error
+	ok := func(good bool) error {
+		if !good {
 			return fmt.Errorf("signature verification failed")
 		}
-	case sig.Alg == algECDSA:
-		k, ok := pub.(*ecdsa.PublicKey)
-		if !ok {
-			return fmt.Errorf("public key is not ECDSA")
-		}
-		h := sha256.Sum256(payload)
-		if !ecdsa.VerifyASN1(k, h[:], value) {
-			return fmt.Errorf("signature verification failed")
-		}
-	case strings.HasPrefix(sig.Alg, mldsaAlgPrefix):
-		k, ok := pub.(*mldsa.PublicKey)
-		if !ok {
-			return fmt.Errorf("public key is not ML-DSA")
-		}
-		if err := mldsa.Verify(k, payload, value, nil); err != nil {
-			return fmt.Errorf("signature verification failed: %w", err)
-		}
-	default:
-		return fmt.Errorf("unsupported signature algorithm %q", sig.Alg)
+		return nil
 	}
-	return nil
+	switch k := pub.(type) {
+	case ed25519.PublicKey:
+		alg = algEd25519
+		verify = func() error { return ok(ed25519.Verify(k, payload, value)) }
+	case *ecdsa.PublicKey:
+		if k.Curve != elliptic.P256() {
+			return "", fmt.Errorf("unsupported ECDSA curve; only P-256 is accepted")
+		}
+		alg = algECDSA
+		verify = func() error {
+			h := sha256.Sum256(payload)
+			return ok(ecdsa.VerifyASN1(k, h[:], value))
+		}
+	case *mldsa.PublicKey:
+		alg = mldsaAlg(k.Parameters())
+		verify = func() error { return ok(mldsa.Verify(k, payload, value, nil) == nil) }
+	default:
+		return "", fmt.Errorf("unsupported public key type")
+	}
+	if sig.Alg != alg {
+		return "", fmt.Errorf("the signature block does not name the key's algorithm, %s", alg)
+	}
+	if err := verify(); err != nil {
+		return "", err
+	}
+	return alg, nil
+}
+
+// decodeCanonical accepts only the one base64 spelling of the decoded bytes.
+// The standard decoder also takes line breaks anywhere and ignores the unused
+// bits of the last character, strict mode included for the former.
+func decodeCanonical(s string) ([]byte, error) {
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil, err
+	}
+	if base64.StdEncoding.EncodeToString(b) != s {
+		return nil, fmt.Errorf("not canonical base64")
+	}
+	return b, nil
 }
 
 // Fingerprint is a short sha256 of the signing public key, for trust display.

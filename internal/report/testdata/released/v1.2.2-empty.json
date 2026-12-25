@@ -1,0 +1,23 @@
+{
+  "tool": "qryx",
+  "version": "v1.2.2",
+  "standard": "CNSA 2.0",
+  "generatedAt": "2026-12-25T07:30:45Z",
+  "root": "empty",
+  "summary": {
+    "compliant": 0,
+    "nonCompliant": 0,
+    "issues": 0,
+    "notAssessed": 0,
+    "total": 0,
+    "scorePct": 0,
+    "bySeverity": {}
+  },
+  "assets": null,
+  "digest": "sha256:19868dd12f3784cdb250a9924c25a826434d08d43ee838098e9aed4e69c52790",
+  "signature": {
+    "alg": "ed25519",
+    "value": "89XpVcni5uwfuHSjAmY+rjMxh8XV209mgWmTJmgPUgfr3eWqjqpo+mx5uw1DLjm6kKzeFf9AgNFnJsJi1++mDg==",
+    "publicKey": "MCowBQYDK2VwAyEA6a0aAVzDqbfdRkPQyCFEv7Cjcy+ElADHa/44TXlGZRA="
+  }
+}

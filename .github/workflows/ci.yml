@@ -123,6 +123,11 @@ jobs:
       - name: no pipe ends in a grep that leaves early
         run: ./scripts/no-reader-leaves-a-pipe-early.sh
 
+      # Named mutants of what verify-evidence accepts, the status it ends with
+      # and which contract documents `qryx agents` reads.
+      - name: the evidence and contract tests catch their mutants
+        run: ./scripts/verify-mutants.sh
+
       # Last, because it mutates tracked files and restores them. It needs a
       # clean tree and says so plainly, so it also reports any earlier step
       # that starts writing into the checkout.

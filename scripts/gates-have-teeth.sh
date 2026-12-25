@@ -331,6 +331,16 @@ run_case "compat-surface: COMPATIBILITY.md edited by hand" fail \
 	"$(py 'edit("COMPATIBILITY.md", "## Support", "## Hand-edited\n\n## Support")')" \
 	"is not the rendering of"
 
+run_case "verify-mutants: the test that kills a mutant stops asserting" fail \
+	'MUTANTS=M20 ./scripts/verify-mutants.sh' \
+	"$(py 'edit("internal/agentstack/contract10_test.go", "t.Errorf(\"%s %s: tags %v", "t.Logf(\"%s %s: tags %v")')" \
+	"M20 SURVIVED"
+
+run_case "verify-mutants: an anchor gone from the code" fail \
+	'MUTANTS=M11 ./scripts/verify-mutants.sh' \
+	"$(py 'edit("internal/agentstack/agentstack.go", "claimsSubject(line, \"agent_id\")", "claimsSubject(line, \"agent_id\" )")')" \
+	"M11 STALE"
+
 echo
 echo "=== and what it must NOT catch ==="
 
