@@ -6,6 +6,8 @@ import (
 	crand "crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,8 +69,9 @@ func TestVerifyEvidenceCIModeRefusesWithoutAPin(t *testing.T) {
 func TestVerifyEvidenceUnpinnedIsNotVerified(t *testing.T) {
 	doc, fp := signedEvidence(t)
 	var out bytes.Buffer
-	if err := verifyEvidence(&out, doc, "", false); err != nil {
-		t.Fatalf("outside CI mode an unpinned check is reported, not refused: %v", err)
+	var code exitCode
+	if err := verifyEvidence(&out, doc, "", false); !errors.As(err, &code) || code != exitSignerUnchecked {
+		t.Fatalf("outside CI mode an unpinned check is reported with its own status: %v", err)
 	}
 	got := out.String()
 	if !strings.Contains(got, "not verified: no signer pinned") {
@@ -124,6 +127,61 @@ func TestVerifyEvidenceWrongPinFailsInEveryMode(t *testing.T) {
 		var out bytes.Buffer
 		if err := verifyEvidence(&out, doc, other, ci); err == nil {
 			t.Errorf("ci=%v: a pin to another key passed, printing %q", ci, out.String())
+		}
+	}
+}
+
+// TestVerifyEvidenceWithoutASignerHasItsOwnExitStatus: a caller that reads only
+// the exit status must not read "nobody checked who signed this" as a pass, nor
+// as a bad signature. 0 is verified, 1 is refused, 4 is signer not checked.
+func TestVerifyEvidenceWithoutASignerHasItsOwnExitStatus(t *testing.T) {
+	doc, fp := signedEvidence(t)
+	_, other := signedEvidence(t)
+	for _, ci := range []bool{false, true} {
+		var out bytes.Buffer
+		var code exitCode
+		err := verifyEvidence(&out, doc, "", ci)
+		if !errors.As(err, &code) || code != 4 {
+			t.Errorf("ci=%v unpinned: got %v, want exit status 4", ci, err)
+		}
+		if !strings.Contains(out.String()+fmt.Sprint(err), "no signer pinned") {
+			t.Errorf("ci=%v unpinned: does not say why: %q %v", ci, out.String(), err)
+		}
+		if err := verifyEvidence(&out, doc, other, ci); err == nil || errors.As(err, &code) {
+			t.Errorf("ci=%v wrong pin: got %v, want a plain failure", ci, err)
+		}
+		if err := verifyEvidence(&out, doc, fp, ci); err != nil {
+			t.Errorf("ci=%v right pin: %v", ci, err)
+		}
+	}
+	tampered := bytes.Replace(doc, []byte(`"version": "test"`), []byte(`"version": "tost"`), 1)
+	var out bytes.Buffer
+	var code exitCode
+	if err := verifyEvidence(&out, tampered, "", false); err == nil || errors.As(err, &code) {
+		t.Errorf("an altered document without a signer: got %v, want a plain failure", err)
+	}
+}
+
+// TestExitStatus holds the mapping main uses: a gate verdict is silent, a
+// refusal that carries a status says why, and anything else exits 1.
+func TestExitStatus(t *testing.T) {
+	doc, _ := signedEvidence(t)
+	var out bytes.Buffer
+	for _, c := range []struct {
+		name   string
+		err    error
+		status int
+		prints bool
+	}{
+		{"success", nil, 0, false},
+		{"gate verdict", exitCode(2), 2, false},
+		{"unpinned", verifyEvidence(&out, doc, "", false), 4, false},
+		{"unpinned in CI", verifyEvidence(&out, doc, "", true), 4, true},
+		{"refused", verifyEvidence(&out, []byte("{}"), "", false), 1, true},
+	} {
+		var stderr bytes.Buffer
+		if got := exitStatus(c.err, &stderr); got != c.status || (stderr.Len() > 0) != c.prints {
+			t.Errorf("%s: status %d, printed %q; want status %d, prints=%v", c.name, got, stderr.String(), c.status, c.prints)
 		}
 	}
 }

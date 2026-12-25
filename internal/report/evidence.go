@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -94,12 +95,50 @@ func Evidence(w io.Writer, res *scan.Result, version string, signer *attest.Sign
 		rep.Signature = &s
 		sig = &s
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(rep); err != nil {
+	if err := encodeEvidence(w, rep); err != nil {
 		return nil, err
 	}
 	return sig, nil
+}
+
+// encodeEvidence writes the one form an evidence document has. Evidence writes
+// with it and VerifyEvidence reads against it, so the two cannot drift apart.
+func encodeEvidence(w io.Writer, rep evidenceReport) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(rep)
+}
+
+// checkWrittenForm refuses a document that is not byte for byte what qryx
+// writes for the values it was parsed into. The digest is computed over those
+// values, not over the file, so anything the parse drops or merges (a member
+// qryx does not know, a repeated member, a second spelling that differs only
+// by case, which encoding/json folds into the same field) would otherwise ride
+// along under a good signature while another reader sees it. Comparing bytes
+// closes all of these at every depth without listing them.
+//
+// Two differences are allowed, because neither can change a value: CRLF line
+// endings (a JSON string cannot hold a raw line break) and a missing final
+// newline.
+func checkWrittenForm(data []byte, rep evidenceReport) error {
+	var buf bytes.Buffer
+	if err := encodeEvidence(&buf, rep); err != nil {
+		return err
+	}
+	want := buf.Bytes()
+	got := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	if bytes.Equal(got, want) || bytes.Equal(got, bytes.TrimSuffix(want, []byte("\n"))) {
+		return nil
+	}
+	// Only the line number: the content is whatever the file's author chose.
+	line := 1
+	for i := 0; i < len(got) && i < len(want) && got[i] == want[i]; i++ {
+		if got[i] == '\n' {
+			line++
+		}
+	}
+	return fmt.Errorf("document is not in the form qryx wrote it (first difference on line %d): "+
+		"it was modified or re-serialized; verify the file exactly as qryx produced it", line)
 }
 
 // buildEvidence assembles the evidence report (summary, per-asset records and
@@ -147,9 +186,10 @@ func buildEvidence(res *scan.Result, version string) (evidenceReport, error) {
 	return rep, nil
 }
 
-// VerifyEvidence checks a signed evidence document: it recomputes the content
-// digest, confirms it matches the embedded digest, and verifies the signature
-// against the embedded public key. It returns the algorithm and key fingerprint
+// VerifyEvidence checks a signed evidence document: it confirms the bytes are
+// the ones qryx writes (checkWrittenForm), recomputes the content digest,
+// confirms it matches the embedded digest, and verifies the signature against
+// the embedded public key. It returns the algorithm and key fingerprint
 // on success.
 //
 // expectedSigner pins WHO signed it. The key travels inside the document, so
@@ -171,6 +211,9 @@ func VerifyEvidence(data []byte, expectedSigner string) (alg, fingerprint string
 	}
 	if rep.Signature == nil {
 		return "", "", fmt.Errorf("evidence is not signed")
+	}
+	if err := checkWrittenForm(data, rep); err != nil {
+		return "", "", err
 	}
 
 	want, err := evidenceDigest(rep)

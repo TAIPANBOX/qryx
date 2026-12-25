@@ -43,13 +43,21 @@ import (
 	"strings"
 
 	"github.com/TAIPANBOX/agent-stack-go/v2/event"
+	sharedpassport "github.com/TAIPANBOX/agent-stack-go/v2/passport"
 	"github.com/TAIPANBOX/qryx/internal/model"
 )
 
 const (
-	passportSchema = "taipanbox.dev/agent-passport/v0.1" // #nosec G101 -- schema identifier string ("Passport" substring), not a credential
-	eventSchema    = "taipanbox.dev/agent-event/v0.1"
-	eventSchemaV02 = "taipanbox.dev/agent-event/v0.2"
+	passportSchema    = "taipanbox.dev/agent-passport/v0.1" // #nosec G101 -- schema identifier string ("Passport" substring), not a credential
+	passportSchemaV10 = "taipanbox.dev/agent-passport/v1.0" // #nosec G101 -- schema identifier string, not a credential
+	eventSchema       = "taipanbox.dev/agent-event/v0.1"
+	eventSchemaV02    = "taipanbox.dev/agent-event/v0.2"
+	eventSchemaV10    = "taipanbox.dev/agent-event/v1.0"
+
+	// claimedPrefix marks a subject a process claimed about itself (SPEC.md
+	// §3.3). This connector has no meaning for such a subject, so it refuses
+	// the event whatever version stamped it (SPEC.md §6.4.1).
+	claimedPrefix = "claimed:"
 )
 
 // passport is the subset of the Agent Passport document (SPEC.md §4) this
@@ -159,11 +167,25 @@ func scanFile(path string, content []byte) []model.Finding {
 	}
 
 	var p passport
-	if err := json.Unmarshal(trimmed, &p); err == nil && p.Schema == passportSchema {
-		return passportFindings(path, p)
+	if err := json.Unmarshal(trimmed, &p); err == nil {
+		switch p.Schema {
+		case passportSchema:
+			return passportFindings(path, p)
+		case passportSchemaV10:
+			// v1.0 closes the document's top level (SPEC.md §6.4.1);
+			// agent-stack-go holds that rule.
+			if _, err := sharedpassport.Parse(trimmed); err != nil {
+				fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: skipped: %v\n", path, err)
+				return nil
+			}
+			return passportFindings(path, p)
+		}
 	}
 
-	events, malformed := parseEvents(trimmed)
+	events, malformed, claimed := parseEvents(trimmed)
+	if claimed > 0 {
+		fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: refused %d event(s) with a claimed: subject\n", path, claimed)
+	}
 	if len(events) > 0 {
 		if malformed > 0 {
 			fmt.Fprintf(os.Stderr, "qryx: agentstack: %s: skipped %d malformed event line(s)\n", path, malformed)
@@ -175,13 +197,13 @@ func scanFile(path string, content []byte) []model.Finding {
 	return nil
 }
 
-// parseEvents reads content as NDJSON, one agent-event object per line. Both
-// eventSchema (v0.1) and eventSchemaV02 (v0.2) are accepted per SPEC.md §6.4:
-// the two versions differ only in the source field (closed enum vs. open
-// string), which this connector doesn't parse, so the same agentEvent fields
-// apply to both. Lines that fail to parse, or parse but carry a schema that
-// matches neither, are counted as malformed rather than aborting the stream.
-func parseEvents(content []byte) (events []agentEvent, malformed int) {
+// parseEvents reads content as NDJSON, one agent-event object per line. v0.1,
+// v0.2 and v1.0 are accepted, as SPEC.md §6.4.1 requires: they differ in the
+// source field and in the forms agent_id may take, and the fields agentEvent
+// reads are the same in all three. Lines that fail to parse, or carry any other
+// schema, are counted as malformed rather than aborting the stream; an event
+// with a claimed: subject is refused and counted apart.
+func parseEvents(content []byte) (events []agentEvent, malformed, claimed int) {
 	sc := bufio.NewScanner(bytes.NewReader(content))
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -190,13 +212,18 @@ func parseEvents(content []byte) (events []agentEvent, malformed int) {
 			continue
 		}
 		var e agentEvent
-		if err := json.Unmarshal(line, &e); err != nil || (e.Schema != eventSchema && e.Schema != eventSchemaV02) {
+		if err := json.Unmarshal(line, &e); err != nil ||
+			(e.Schema != eventSchema && e.Schema != eventSchemaV02 && e.Schema != eventSchemaV10) {
 			malformed++
+			continue
+		}
+		if strings.HasPrefix(e.AgentID, claimedPrefix) {
+			claimed++
 			continue
 		}
 		events = append(events, e)
 	}
-	return events, malformed
+	return events, malformed, claimed
 }
 
 // passportFindings maps one passport's DECLARED attestation method to the

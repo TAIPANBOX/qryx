@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml/badge.svg)](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.27-00ADD8.svg)
-![tests](https://img.shields.io/badge/tests-429-brightgreen.svg)
+![tests](https://img.shields.io/badge/tests-438-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/phase-4%20(governance)-success.svg)
 
@@ -688,7 +688,9 @@ pass confirms every event is linked and no hash is suspiciously reused, and a
 stream that passes it is then checked by agent-stack-go's `event.VerifyChain`,
 which recomputes each event's RFC 8785 canonical hash and compares it with the
 `prev_hash` of the event after it. Passport/event files are told apart by their `schema` field, not
-extension; malformed files are counted and skipped, never fatal. Identity and
+extension; malformed files are counted and skipped, never fatal. Passports are
+read at v0.1 and v1.0, events at v0.1, v0.2 and v1.0; a `claimed:` subject is
+refused and counted. Identity and
 privilege stay Idryx's job - this connector stays strictly on the crypto axis.
 
 **Agent-event export** (`--events <path>`, `internal/exporter`): appends
@@ -898,11 +900,15 @@ qryx verify-evidence --ci --signer sha256:... evidence.json   # VERIFIED (ml-dsa
 and checks the signature against the embedded key. That proves the document is
 consistent, not who signed it: the key travels inside the document, so anyone
 who rewrites it and signs again with their own key produces one that passes.
+The file must be byte for byte what qryx wrote (CRLF line endings and a missing
+final newline are the two exceptions): a document that went through `jq` or
+another formatter, or carries an added or repeated member, is refused.
 Pin the key you expect with `--signer sha256:...` (the fingerprint it prints)
 to make the check answer who signed it. Without `--signer` the result is
-reported as `not verified: no signer pinned`, never as `VERIFIED`. In a CI
-step, pass `--ci` as well: it refuses to pass unless `--signer` is set, so the
-step cannot succeed on a forgery. ed25519 and ECDSA P-256 remain
+reported as `not verified: no signer pinned`, never as `VERIFIED`, and the
+command exits 4. It exits 0 only for a verified document and 1 for a refused
+one. In a CI step, pass `--ci` as well: without `--signer` it then refuses
+before reading a verdict out of the document (also exit 4). ed25519 and ECDSA P-256 remain
 classically strong but quantum-vulnerable; ML-DSA is the quantum-resistant
 option, requiring Go 1.27+ (`crypto/mldsa`).
 

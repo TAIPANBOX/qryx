@@ -514,6 +514,20 @@ an absent invariant.
     Azure Key Vault and AWS KMS name no post-quantum keys today, so no connector
     for them reads a set; a new one has to.)*
 
+25. **verify-evidence accepts only the document qryx wrote, and exits 0 only
+    when a named signer was checked.** The digest covers the parsed values, so
+    the file is compared byte for byte with the encoding of what was parsed
+    (CRLF and a missing final newline excepted). Changing how evidence is
+    encoded, or adding a field, therefore has to keep every released document
+    under `internal/report/testdata/released` verifying. Without `--signer` the
+    status is 4. `@decided 2026-12-25`: a check with no signer named does not
+    exit 0, because a caller that reads only the status reads 0 as verified.
+    *(gate: `scripts/verify-mutants.sh`, thirteen named mutants run in CI, two
+    cases in `scripts/gates-have-teeth.sh`; test:
+    `TestVerifyEvidenceRefusesAnythingQryxDidNotWrite`,
+    `TestVerifyEvidenceAcceptsDocumentsFromReleasedVersions`,
+    `TestVerifyEvidenceWithoutASignerHasItsOwnExitStatus`)*
+
 ## Decisions that have no gate yet
 
 This list is debt, and it is here to stay visible rather than to be tidy.

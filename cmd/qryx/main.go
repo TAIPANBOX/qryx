@@ -36,15 +36,31 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		var code exitCode
-		if errors.As(err, &code) {
-			os.Exit(int(code))
-		}
-		fmt.Fprintln(os.Stderr, "qryx:", err)
-		os.Exit(1)
-	}
+	os.Exit(exitStatus(run(os.Args[1:]), os.Stderr))
 }
+
+// exitStatus maps what run returned to the process exit status. A bare
+// exitCode is silent; an error that wraps one is printed and keeps its status;
+// any other error is printed and exits 1.
+func exitStatus(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	if code, bare := err.(exitCode); bare {
+		return int(code)
+	}
+	fmt.Fprintln(stderr, "qryx:", err)
+	var code exitCode
+	if errors.As(err, &code) {
+		return int(code)
+	}
+	return 1
+}
+
+// exitSignerUnchecked is verify-evidence without --signer: nobody was named, so
+// who signed was not checked. It is neither 0 (verified) nor 1 (the document or
+// its signature is refused).
+const exitSignerUnchecked exitCode = 4
 
 // exitCode is a verdict rather than a failure: a gate that fired (--fail-on,
 // --fail-on-new, a policy violation, a trend regression). main exits with it
@@ -76,8 +92,8 @@ func runWith(args []string, stdout, stderr io.Writer) error {
 		project   = fs.String("project", "", "GCP project ID (gcp)")
 		location  = fs.String("location", gcpcloud.AllLocations, "GCP KMS location, or - for every location the caller can see (gcp)")
 		vaultURL  = fs.String("vault-url", "", "Azure Key Vault URL, e.g. https://myvault.vault.azure.net/ (azure)")
-		signer    = fs.String("signer", "", "pin the key fingerprint that must have signed, e.g. sha256:0123456789abcdef (verify-evidence); without it the check is reported as not verified, and --ci refuses it")
-		ciMode    = fs.Bool("ci", false, "verify-evidence in CI: refuse to pass unless --signer pins the expected key, so a re-signed forgery cannot pass (other subcommands ignore it)")
+		signer    = fs.String("signer", "", "pin the key fingerprint that must have signed, e.g. sha256:0123456789abcdef (verify-evidence); without it the signer is not checked: exit 4, never VERIFIED")
+		ciMode    = fs.Bool("ci", false, "verify-evidence in CI: without --signer refuse before reading the document (exit 4), so a re-signed forgery cannot pass (other subcommands ignore it)")
 		write     = fs.Bool("write", false, "apply fixes in place (fix); default prints a unified diff")
 		minRSA    = fs.Int("min-rsa-bits", 3072, "raise RSA keys below this size when fixing (fix)")
 		openPR    = fs.Bool("open-pr", false, "apply fixes and open a GitHub PR via git+gh (fix)")
@@ -813,11 +829,12 @@ func parseSeverity(s string) (model.Severity, bool) {
 // signed. In CI mode (--ci) an unpinned check is refused before any verdict is
 // printed, because a CI step that cannot fail on a forgery is not a check.
 // Outside CI mode an unpinned check still runs, is reported as not verified,
-// and never prints VERIFIED.
+// and never prints VERIFIED. Both unpinned forms end in exitSignerUnchecked,
+// because a caller that reads only the status reads 0 as verified.
 func verifyEvidence(out io.Writer, data []byte, pin string, ci bool) error {
 	if ci && pin == "" {
-		return errors.New("verify-evidence --ci: no signer pinned, so nothing was verified; " +
-			"pass --signer sha256:... with the key you expect the document to be signed by")
+		return fmt.Errorf("verify-evidence --ci: no signer pinned, so nothing was verified; "+
+			"pass --signer sha256:... with the key you expect the document to be signed by (%w)", exitSignerUnchecked)
 	}
 	alg, fp, err := report.VerifyEvidence(data, pin)
 	if err != nil {
@@ -829,7 +846,7 @@ func verifyEvidence(out io.Writer, data []byte, pin string, ci bool) error {
 				"(%s, key %s), which shows the document is consistent, not who signed it. "+
 				"Re-run with --signer %s once you have confirmed that key is the one you expect.\n",
 			alg, fp, fp)
-		return nil
+		return exitSignerUnchecked
 	}
 	fmt.Fprintf(out, "evidence: VERIFIED (%s, signed by the expected key %s)\n", alg, fp)
 	return nil

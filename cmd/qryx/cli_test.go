@@ -373,8 +373,9 @@ func TestSignedEvidenceVerifiesAgainstItsPin(t *testing.T) {
 	}
 
 	unpinned, _, err := runCLI(t, "verify-evidence", doc)
-	if err != nil {
-		t.Fatal(err)
+	var code exitCode
+	if !errors.As(err, &code) || code != exitSignerUnchecked {
+		t.Fatalf("an unpinned check must end with exit status %d, got %v", exitSignerUnchecked, err)
 	}
 	i := strings.Index(unpinned, "--signer ")
 	if i < 0 {
