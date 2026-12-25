@@ -6,6 +6,8 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"os"
@@ -42,11 +44,11 @@ func TestVerifyRefusesAnAlgorithmThatDoesNotMatchTheKey(t *testing.T) {
 		sig  Signature
 		want string
 	}{
-		{"ed25519 label on an ECDSA key", Signature{Alg: ed.Alg, Value: ec.Value, PublicKey: ec.PublicKey}, "not ed25519"},
-		{"ECDSA label on an ed25519 key", Signature{Alg: ec.Alg, Value: ed.Value, PublicKey: ed.PublicKey}, "not ECDSA"},
-		{"ML-DSA label on an ECDSA key", Signature{Alg: ml.Alg, Value: ec.Value, PublicKey: ec.PublicKey}, "not ML-DSA"},
+		{"ed25519 label on an ECDSA key", Signature{Alg: ed.Alg, Value: ec.Value, PublicKey: ec.PublicKey}, "name the key's algorithm, ecdsa-p256"},
+		{"ECDSA label on an ed25519 key", Signature{Alg: ec.Alg, Value: ed.Value, PublicKey: ed.PublicKey}, "name the key's algorithm, ed25519"},
+		{"ML-DSA label on an ECDSA key", Signature{Alg: ml.Alg, Value: ec.Value, PublicKey: ec.PublicKey}, "name the key's algorithm, ecdsa-p256"},
 	} {
-		err := Verify(payload, tc.sig)
+		_, err := Verify(payload, tc.sig)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want an error saying %q", tc.name, err, tc.want)
 		}
@@ -58,11 +60,11 @@ func TestVerifyRefusesAnAlgorithmThatDoesNotMatchTheKey(t *testing.T) {
 func TestVerifyRefusesMalformedSignatures(t *testing.T) {
 	payload := []byte("evidence")
 	good := sign(t, ecdsaKey(t), payload)
-	if err := Verify(payload, good); err != nil {
+	if _, err := Verify(payload, good); err != nil {
 		t.Fatalf("control: a genuine ECDSA signature must verify: %v", err)
 	}
 	ml := sign(t, mldsaKeyGen(mldsa.MLDSA65())(t), payload)
-	if err := Verify([]byte("evidencf"), ml); err == nil {
+	if _, err := Verify([]byte("evidencf"), ml); err == nil {
 		t.Error("an ML-DSA signature over another payload verified")
 	}
 
@@ -74,10 +76,10 @@ func TestVerifyRefusesMalformedSignatures(t *testing.T) {
 		{"public key not base64", Signature{Alg: good.Alg, Value: good.Value, PublicKey: "!!"}, "decode public key"},
 		{"public key not SPKI", Signature{Alg: good.Alg, Value: good.Value, PublicKey: base64.StdEncoding.EncodeToString([]byte("junk"))}, "parse public key"},
 		{"value not base64", Signature{Alg: good.Alg, Value: "!!", PublicKey: good.PublicKey}, "decode signature"},
-		{"unknown algorithm", Signature{Alg: "rsa-pss", Value: good.Value, PublicKey: good.PublicKey}, `unsupported signature algorithm "rsa-pss"`},
+		{"unknown algorithm", Signature{Alg: "rsa-pss", Value: good.Value, PublicKey: good.PublicKey}, "name the key's algorithm, ecdsa-p256"},
 		{"ECDSA value that is no signature", Signature{Alg: good.Alg, Value: base64.StdEncoding.EncodeToString([]byte{0x30, 0x00}), PublicKey: good.PublicKey}, "verification failed"},
 	} {
-		err := Verify(payload, tc.sig)
+		_, err := Verify(payload, tc.sig)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want an error saying %q", tc.name, err, tc.want)
 		}
@@ -134,5 +136,27 @@ func TestFingerprintOfAnUnreadableKey(t *testing.T) {
 	b := Fingerprint(sign(t, ed25519Key(t), []byte("x")))
 	if a == b || !strings.HasPrefix(a, "sha256:") || len(a) != len("sha256:")+16 {
 		t.Errorf("two keys gave %q and %q", a, b)
+	}
+}
+
+// The label says P-256, so only a P-256 key may answer to it.
+func TestVerifyRefusesAnotherCurveUnderThePublishedName(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("sha256:abc")
+	h := sha256.Sum256(payload)
+	value, err := ecdsa.SignASN1(rand.Reader, k, h[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	spki, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := Signature{Alg: "ecdsa-p256", Value: base64.StdEncoding.EncodeToString(value), PublicKey: base64.StdEncoding.EncodeToString(spki)}
+	if alg, err := Verify(payload, sig); err == nil {
+		t.Errorf("a P-384 key verified as %q", alg)
 	}
 }

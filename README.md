@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml/badge.svg)](https://github.com/TAIPANBOX/qryx/actions/workflows/ci.yml)
 ![Go](https://img.shields.io/badge/go-1.27-00ADD8.svg)
-![tests](https://img.shields.io/badge/tests-438-brightgreen.svg)
+![tests](https://img.shields.io/badge/tests-446-brightgreen.svg)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/phase-4%20(governance)-success.svg)
 
@@ -543,7 +543,7 @@ qryx scan --format ai-inventory <path>  # where this tree reaches an AI model (J
 qryx scan --save-evidence trail.jsonl <path>   # append a dated compliance record
 qryx trend trail.jsonl                 # show the compliance-score history
 qryx trend --html trail.jsonl > trend.html     # ...as an SVG chart
-qryx trend --fail-on-regression trail.jsonl    # exit 3 if the score dropped (CI)
+qryx trend --fail-on-regression trail.jsonl    # exit 3 if the score dropped, 1 if the trail holds nothing (CI)
 qryx scan --format migration <path>          # risk-prioritized migration plan (JSON)
 qryx scan --fail-on high <path>        # exit 2 if any finding >= high (for CI)
 qryx scan --policy cnsa <path>         # enforce a crypto policy; exit 3 on violation
@@ -690,7 +690,9 @@ which recomputes each event's RFC 8785 canonical hash and compares it with the
 `prev_hash` of the event after it. Passport/event files are told apart by their `schema` field, not
 extension; malformed files are counted and skipped, never fatal. Passports are
 read at v0.1 and v1.0, events at v0.1, v0.2 and v1.0; a `claimed:` subject is
-refused and counted. Identity and
+refused as an identity, in a passport or an event, and the events that carry one
+are counted on the stream's finding (and in its tags in the evidence document),
+while the hash chain is still judged over every line. Identity and
 privilege stay Idryx's job - this connector stays strictly on the crypto axis.
 
 **Agent-event export** (`--events <path>`, `internal/exporter`): appends

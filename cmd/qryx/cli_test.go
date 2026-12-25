@@ -754,3 +754,26 @@ func TestAReportThatCannotBeWrittenFailsTheRun(t *testing.T) {
 		}
 	}
 }
+
+// A regression gate over a trail that holds nothing has compared nothing, so
+// it does not pass. One record is the legitimate first run.
+func TestTrendRegressionGateRefusesAnEmptyTrail(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.jsonl")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, trail := range []string{filepath.Join(dir, "no-such-trail.jsonl"), empty} {
+		for _, args := range [][]string{
+			{"trend", "--fail-on-regression", trail},
+			{"trend", "--fail-on-regression", "--html", trail},
+		} {
+			if _, _, err := runCLI(t, args...); err == nil {
+				t.Errorf("%v passed with nothing to compare", args)
+			}
+		}
+		if _, _, err := runCLI(t, "trend", trail); err != nil {
+			t.Errorf("without the gate an empty trail is only shown: %v", err)
+		}
+	}
+}

@@ -46,9 +46,26 @@ Feature: A verified evidence document says only what was signed
   # @test:TestContract10ClaimedSubjectIsRefused
   Scenario: A claimed subject is refused
     When an event names a claimed subject
-    Then qryx agents does not accept the event
+    Then qryx agents takes no identity from it and counts it
+    And the chain of the stream is still judged over every line
 
   # @test:TestUnsupportedContractVersionIsStillSkipped
   Scenario: An unsupported contract version is not read
     When a document names a version qryx does not support
     Then qryx agents reports nothing from it
+
+  # @test:TestVerifyEvidenceRefusesARewrittenSignatureBlock
+  Scenario: The signature block has one spelling
+    When the algorithm name or the encoding of the signature block is rewritten
+    Then the check refuses the document
+    And the refusal carries none of the document's text
+
+  # @test:TestClaimedPassportIsRefused
+  Scenario: A passport with a claimed id is refused
+    When a passport names a claimed subject as its id
+    Then qryx agents reports nothing from it
+
+  # @test:TestTrendRegressionGateRefusesAnEmptyTrail
+  Scenario: A regression gate over an empty trail does not pass
+    When trend runs with the regression gate on a missing or empty trail
+    Then the command does not exit 0

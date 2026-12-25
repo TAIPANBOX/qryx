@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/TAIPANBOX/qryx/internal/attest"
@@ -207,7 +208,9 @@ func buildEvidence(res *scan.Result, version string) (evidenceReport, error) {
 func VerifyEvidence(data []byte, expectedSigner string) (alg, fingerprint string, err error) {
 	var rep evidenceReport
 	if err := json.Unmarshal(data, &rep); err != nil {
-		return "", "", fmt.Errorf("parse evidence: %w", err)
+		// The decoder names the member path, and a map key in it is the file
+		// author's text: quoted, so it stays on this one line.
+		return "", "", fmt.Errorf("parse evidence: %s", strconv.QuoteToASCII(err.Error()))
 	}
 	if rep.Signature == nil {
 		return "", "", fmt.Errorf("evidence is not signed")
@@ -223,7 +226,8 @@ func VerifyEvidence(data []byte, expectedSigner string) (alg, fingerprint string
 	if rep.Digest != "sha256:"+want {
 		return "", "", fmt.Errorf("digest mismatch: document has been modified")
 	}
-	if err := attest.Verify([]byte(rep.Digest), *rep.Signature); err != nil {
+	alg, err = attest.Verify([]byte(rep.Digest), *rep.Signature)
+	if err != nil {
 		return "", "", err
 	}
 
@@ -235,7 +239,7 @@ func VerifyEvidence(data []byte, expectedSigner string) (alg, fingerprint string
 	if expectedSigner != "" && got != expectedSigner {
 		return "", "", fmt.Errorf("signed by %s, expected %s", got, expectedSigner)
 	}
-	return rep.Signature.Alg, got, nil
+	return alg, got, nil
 }
 
 // assetJSON renders one CNSA entry as the shared per-asset record.

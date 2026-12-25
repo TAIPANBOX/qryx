@@ -185,3 +185,16 @@ func TestExitStatus(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyEvidenceCIWithoutAPinDoesNotReadTheFile: in CI mode the missing
+// signer is the answer, whatever the file is, and the message is only that.
+func TestVerifyEvidenceCIWithoutAPinDoesNotReadTheFile(t *testing.T) {
+	_, _, err := runCLI(t, "verify-evidence", "--ci", filepath.Join(t.TempDir(), "missing.json"))
+	var code exitCode
+	if !errors.As(err, &code) || code != 4 {
+		t.Fatalf("got %v, want exit status 4", err)
+	}
+	if strings.Contains(err.Error(), "exit status") {
+		t.Errorf("the refusal carries the plumbing: %q", err)
+	}
+}

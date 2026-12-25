@@ -332,13 +332,13 @@ run_case "compat-surface: COMPATIBILITY.md edited by hand" fail \
 	"is not the rendering of"
 
 run_case "verify-mutants: the test that kills a mutant stops asserting" fail \
-	'MUTANTS=M11 ./scripts/verify-mutants.sh' \
-	"$(py 'edit("internal/agentstack/contract10_test.go", "t.Errorf(\"%s: claimed events", "t.Logf(\"%s: claimed events")')" \
-	"M11 SURVIVED"
+	'MUTANTS=M20 ./scripts/verify-mutants.sh' \
+	"$(py 'edit("internal/agentstack/contract10_test.go", "t.Errorf(\"%s %s: tags %v", "t.Logf(\"%s %s: tags %v")')" \
+	"M20 SURVIVED"
 
 run_case "verify-mutants: an anchor gone from the code" fail \
 	'MUTANTS=M11 ./scripts/verify-mutants.sh' \
-	"$(py 'edit("internal/agentstack/agentstack.go", "strings.HasPrefix(e.AgentID, claimedPrefix)", "strings.Index(e.AgentID, claimedPrefix) == 0")')" \
+	"$(py 'edit("internal/agentstack/agentstack.go", "claimsSubject(line, \"agent_id\")", "claimsSubject(line, \"agent_id\" )")')" \
 	"M11 STALE"
 
 echo

@@ -62,6 +62,15 @@ func exitStatus(err error, stderr io.Writer) int {
 // its signature is refused).
 const exitSignerUnchecked exitCode = 4
 
+// refusal is an error with a reason to print and an exit status of its own.
+type refusal struct {
+	code exitCode
+	why  string
+}
+
+func (r refusal) Error() string { return r.why }
+func (r refusal) Unwrap() error { return r.code }
+
 // exitCode is a verdict rather than a failure: a gate that fired (--fail-on,
 // --fail-on-new, a policy violation, a trend regression). main exits with it
 // and prints nothing, exactly as the gate always behaved; returning it instead
@@ -154,6 +163,10 @@ func runWith(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		// Not naming the argument: a database trail's carries a password.
+		if *failRegr && len(records) == 0 {
+			return errors.New("trend --fail-on-regression: the trail is missing or holds no record, so nothing was compared")
+		}
 		if *htmlOut {
 			if err := report.TrendHTML(stdout, records); err != nil {
 				return err
@@ -173,6 +186,9 @@ func runWith(args []string, stdout, stderr io.Writer) error {
 		if fs.NArg() != 1 {
 			fs.Usage()
 			return fmt.Errorf("verify-evidence requires exactly one evidence file")
+		}
+		if *ciMode && *signer == "" {
+			return verifyEvidence(stdout, nil, "", true) // no file can change this answer
 		}
 		data, err := os.ReadFile(fs.Arg(0))
 		if err != nil {
@@ -833,8 +849,8 @@ func parseSeverity(s string) (model.Severity, bool) {
 // because a caller that reads only the status reads 0 as verified.
 func verifyEvidence(out io.Writer, data []byte, pin string, ci bool) error {
 	if ci && pin == "" {
-		return fmt.Errorf("verify-evidence --ci: no signer pinned, so nothing was verified; "+
-			"pass --signer sha256:... with the key you expect the document to be signed by (%w)", exitSignerUnchecked)
+		return refusal{exitSignerUnchecked, "verify-evidence --ci: no signer pinned, so nothing was verified; " +
+			"pass --signer sha256:... with the key you expect the document to be signed by"}
 	}
 	alg, fp, err := report.VerifyEvidence(data, pin)
 	if err != nil {

@@ -343,10 +343,10 @@ an absent invariant.
     evidence-trail literals a consumer parses.
 
     Exit codes are a real contract too (`components.json`'s `checked` block),
-    but no named Go constant anywhere in this repository holds one, so there is
-    nothing for a textual `name=value` check to point at; they stay out of
-    `frozen` rather than being faked against a bare integer, and a future named
-    constant can bring them in. `env` and `http.routes` are absent for a
+    but the scan verdicts have no named Go constant, so there is nothing for a
+    textual `name=value` check to point at; they stay out of `frozen` rather
+    than being faked against a bare integer. `exitSignerUnchecked` is named, and
+    is listed under additive until a release freezes it. `env` and `http.routes` are absent for a
     different reason: the shipped code reads no environment variable itself and
     serves no HTTP route at all, so each would be a kind with zero names, which
     the gate itself refuses to accept rather than pass on nothing. The
@@ -431,8 +431,9 @@ an absent invariant.
     `scripts/gates-have-teeth.sh`; test: `TestVerifyEvidenceCIModeRefusesWithoutAPin`,
     `TestVerifyEvidenceUnpinnedIsNotVerified` and
     `TestVerifyEvidenceCIRejectsAForgeryResignedByAnotherKey` for the refusal;
-    `TestPassportAttestationIsDeclaredNotVerified` for the wording. Not held: a CI
-    job that omits `--ci` is not refused. Not held: the classification of
+    `TestPassportAttestationIsDeclaredNotVerified` for the wording. A CI job that omits
+    `--ci` still does not pass: without `--signer` the status is 4 in every mode
+    (invariant 25). Not held: the classification of
     enclave-key as RiskNone still rests on the declared method.)*
 20. **A check says what the text holds, not which of a writer and its reader finished first.** `@claude 2026-11-06`, carried from stack-k8s#226 and stack-single#167; it records no decision of the owner. Under `set -o pipefail` a pipe into `grep -q` reports the writer too: grep leaves at its first match, a writer with more to write takes SIGPIPE, the pipeline returns 141, and a line that is there reads as missing. In the negative form, `if ... | grep -q bad`, the 141 reads as clean and a refused line passes. The rate follows the load on the machine. @measured forge, 4 cores, bash 5.2.37, GNU grep 3.11, 2026-11-06, `gate-loop.sh` beside six busy loops (estate-gates `evidence/pipe-readers-2026-11-06/`): `scripts/declared-attestation.sh` at `f46af87` failed 0 of 100 runs, and 0 of 100 once fixed; it reads one line at a time, which is one write. Every such pipe in live shell code here moved, 2 in 2 files: to a here-string, `grep -q x <<<"$text"`, or to a pipe into `grep -c x >/dev/null`.
     *(gate: `scripts/no-reader-leaves-a-pipe-early.sh`: a control that breaks a real pipe, known lines through the reader, then every tracked shell file and workflow `run:` step masked down to live code. It refuses to report OK on no shell file, no pipe, no step or a file it lost its place in. Eighteen cases in `scripts/gates-have-teeth.sh`. Not held: `| head`, the same race, which here takes a few lines from a writer of a few lines.)*
@@ -522,11 +523,16 @@ an absent invariant.
     under `internal/report/testdata/released` verifying. Without `--signer` the
     status is 4. `@decided 2026-12-25`: a check with no signer named does not
     exit 0, because a caller that reads only the status reads 0 as verified.
-    *(gate: `scripts/verify-mutants.sh`, thirteen named mutants run in CI, two
+    The signature block is outside the digest, so `alg` must be the name of the
+    key's own algorithm and both base64 members canonical. The same class in
+    `trend --fail-on-regression`: a trail with no record fails the gate.
+    *(gate: `scripts/verify-mutants.sh`, the named mutants in it run in CI, two
     cases in `scripts/gates-have-teeth.sh`; test:
     `TestVerifyEvidenceRefusesAnythingQryxDidNotWrite`,
     `TestVerifyEvidenceAcceptsDocumentsFromReleasedVersions`,
-    `TestVerifyEvidenceWithoutASignerHasItsOwnExitStatus`)*
+    `TestVerifyEvidenceWithoutASignerHasItsOwnExitStatus`,
+    `TestVerifyEvidenceRefusesARewrittenSignatureBlock`,
+    `TestTrendRegressionGateRefusesAnEmptyTrail`)*
 
 ## Decisions that have no gate yet
 
